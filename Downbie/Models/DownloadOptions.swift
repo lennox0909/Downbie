@@ -99,6 +99,14 @@ struct DownloadOptions: Codable, Equatable, Sendable {
     // Optional custom postprocess shell script
     var postprocessScriptPath: String? = nil
 
+    // Memory & disk I/O optimization
+    var tempDirectory: URL? = nil
+    var bufferSizeMB: Int? = nil
+    var concurrentFragments: Int? = nil
+    var minimizeDiskMetadataWrites: Bool? = nil
+    var enableAria2Acceleration: Bool? = nil
+    var aria2Connections: Int? = nil
+
     var summaryTags: [String] {
         var tags: [String] = [quality.shortLabel]
         if quality == .audioOnly {
@@ -111,6 +119,12 @@ struct DownloadOptions: Codable, Equatable, Sendable {
         }
         if cookiesFilePath != nil {
             tags.append("UGE Cookie")
+        }
+        if tempDirectory != nil {
+            tags.append("RAM 暫存")
+        }
+        if enableAria2Acceleration == true {
+            tags.append("多連線加速")
         }
         if let script = postprocessScriptPath, !script.isEmpty {
             tags.append("自訂腳本")

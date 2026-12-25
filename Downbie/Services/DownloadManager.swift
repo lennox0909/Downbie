@@ -232,6 +232,10 @@ final class DownloadManager {
         NSWorkspace.shared.open(dir)
     }
 
+    func triggerQueueProcessing() {
+        processQueue()
+    }
+
     private func processQueue() {
         let limit = max(1, settings.maxConcurrentDownloads)
         while runningIDs.count < limit {
@@ -258,9 +262,20 @@ final class DownloadManager {
             }
 
             let ffmpegPath = toolStatus.ffmpeg.path
+            let aria2cPath = toolStatus.aria2c.path
             let itemID = item.id
             let sourceURL = item.sourceURL
-            let options = item.options
+            var options = item.options
+
+            // Ensure RAM Disk is mounted if user enabled RAM Disk temp storage
+            if settings.enableRAMDisk {
+                if let tempDir = RAMDiskManager.shared.activeTempDirectoryIfAvailable() {
+                    options.tempDirectory = tempDir
+                } else if await RAMDiskManager.shared.mount(sizeGB: settings.ramDiskSizeGB) {
+                    options.tempDirectory = RAMDiskManager.shared.activeTempDirectoryIfAvailable()
+                }
+                item.options.tempDirectory = options.tempDirectory
+            }
 
             do {
                 let outputURL = try await engine.executeDownload(
@@ -268,7 +283,8 @@ final class DownloadManager {
                     url: sourceURL,
                     options: options,
                     ytDlpPath: ytDlpPath,
-                    ffmpegPath: ffmpegPath
+                    ffmpegPath: ffmpegPath,
+                    aria2cPath: aria2cPath
                 ) { [weak item] event in
                     Task { @MainActor in
                         guard let item else { return }

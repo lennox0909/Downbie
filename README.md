@@ -18,9 +18,15 @@
 - **使用者引導提取（UGE 內建瀏覽器，`⌘B`）**：
   - 內建原生 `WKWebView` 瀏覽器，支援**多視窗獨立瀏覽**（工具列新視窗按鈕、或網頁中右鍵「Open Link in New Window」／`target="_blank"` 直接開出新 UGE 視窗），且啟動 App 時不自動彈出。
   - 內建**書籤列與預設載入首頁**管理，可一鍵加入書籤、指定預設開啟網頁與右鍵新視窗開啟。
+  - 支援**預設靜音模式與即時靜音切換**（涵蓋主頁與內嵌 `<iframe>`），邊嗅探影片不干擾聲音。
   - 即時嗅探背景網路封包與 DOM 中的 **HLS (`.m3u8`)、DASH (`.mpd`)、MP4、音訊、字幕與嵌入式影音 `<iframe>`**（YouTube / Vimeo / Bilibili 等）。
   - 支援切換 **macOS Safari / iOS Safari（優先 HLS）/ 自訂 User-Agent**，並自動匯出登入 Cookie 與 `Referer` 進行下載。
   - 自動擷取影片或網頁標題作為下載檔名，並支援「全部下載」。
+- **效能最佳化、低硬碟讀寫與多併發加速**：
+  - **RAM Disk 記憶體暫存區（`/Volumes/DownbieRAM`）**：可自訂 2 / 4 / 8 / 16 GB，讓所有分片暫存與合併前檔案全程在記憶體中完成，最後成品才一次循序寫入硬碟，結束 App 時自動卸載釋放記憶體。
+  - **單檔多連線分段加速（`aria2c`）**：對 HTTP/HTTPS 單一檔案自動啟用最多 16 條連線分段加速並搭配記憶體磁碟快取（`--disk-cache`）。
+  - **大型下載緩衝區與分片併發**：可自訂寫入緩衝區（`1 / 4 / 16 / 64 MB`）、HLS/DASH 分片併發數（`1–16`）與減少時間戳記寫入（`--no-mtime`）。
+  - **同時下載數量上限（1–10 支）**：主視窗上方與設定頁皆可即時調整，調高上限立即補位啟動排隊任務。
 - **佇列持久化、斷點續傳與來源追蹤**：
   - 自動將下載佇列與歷史紀錄保存於 `~/Library/Application Support/Downbie/`。
   - 結束 App 時安全終止 `yt-dlp` / `ffmpeg` 子程序樹並保留 `.part` 暫存檔，重新開啟時自動接續下載（`--continue`）。
@@ -45,7 +51,7 @@
 - [Homebrew](https://brew.sh/) 安裝核心工具：
 
 ```bash
-brew install yt-dlp ffmpeg xcodegen
+brew install yt-dlp ffmpeg aria2 xcodegen
 ```
 
 ## 建置與執行
@@ -79,8 +85,9 @@ Downbie/
 │   │   ├── DownloadOptions.swift# 畫質、音訊、字幕與後製選項
 │   │   └── HistoryStore.swift   # 歷史紀錄儲存與防重複檢查
 │   ├── Services/
-│   │   ├── ToolLocator.swift    # 自動偵測 yt-dlp / ffmpeg 路徑與版本
-│   │   ├── DownloadEngine.swift # yt-dlp / ffmpeg / VideoToolbox / 後製腳本引擎
+│   │   ├── ToolLocator.swift    # 自動偵測 yt-dlp / ffmpeg / aria2c 路徑與版本
+│   │   ├── RAMDiskManager.swift # macOS 原生 RAM Disk 掛載、監測與自動卸載
+│   │   ├── DownloadEngine.swift # yt-dlp / ffmpeg / aria2c / VideoToolbox / 後製腳本引擎
 │   │   ├── DownloadManager.swift# 併發佇列、斷點續傳與剪貼簿解析
 │   │   ├── VideoSearchService.swift # YouTube / Bilibili 搜尋與網址檢測
 │   │   ├── SettingsBackupService.swift # 個人設定、書籤與歷史 JSON 匯出／匯入

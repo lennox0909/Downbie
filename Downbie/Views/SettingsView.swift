@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Bindable var manager: DownloadManager
     @Bindable var settings: AppSettings
     @Bindable var mcpServer = LocalMCPServer.shared
+    @Bindable var ramDisk = RAMDiskManager.shared
 
     @State private var backupMessage: String?
     @State private var backupIsError = false
@@ -22,6 +23,11 @@ struct SettingsView: View {
                     Label("畫質與後製", systemImage: "film.stack")
                 }
 
+            performanceTab
+                .tabItem {
+                    Label("效能與記憶體", systemImage: "memorychip")
+                }
+
             toolsTab
                 .tabItem {
                     Label("核心工具", systemImage: "wrench.and.screwdriver")
@@ -32,7 +38,7 @@ struct SettingsView: View {
                     Label("AI 代理 (MCP)", systemImage: "cpu")
                 }
         }
-        .frame(width: 560, height: 430)
+        .frame(width: 600, height: 470)
     }
 
     private var generalTab: some View {
@@ -49,12 +55,16 @@ struct SettingsView: View {
 
             Section("佇列與介面") {
                 Stepper(
-                    "最大同時下載數：\(settings.maxConcurrentDownloads)",
+                    "最大同時下載數：\(settings.maxConcurrentDownloads) 支",
                     value: $settings.maxConcurrentDownloads,
-                    in: 1...6
+                    in: 1...10
                 )
+                .onChange(of: settings.maxConcurrentDownloads) { _, _ in
+                    manager.triggerQueueProcessing()
+                }
                 Toggle("在頂部選單列顯示 Downbie", isOn: $settings.showInMenuBar)
                 Toggle("下載完成時顯示系統通知", isOn: $settings.notifyOnComplete)
+                Toggle("開啟 UGE 瀏覽器時預設為靜音模式", isOn: $settings.ugeDefaultMuted)
             }
 
             Section("個人設定備份與還原") {
@@ -151,11 +161,132 @@ struct SettingsView: View {
         .padding()
     }
 
+    private var performanceTab: some View {
+        Form {
+            Section("RAM Disk 記憶體暫存區（大幅減少硬碟讀寫）") {
+                Toggle("啟用 RAM Disk 暫存下載（分片與合併皆在記憶體完成）", isOn: $settings.enableRAMDisk)
+                    .onChange(of: settings.enableRAMDisk) { _, enabled in
+                        Task {
+                            if enabled {
+                                await ramDisk.mount(sizeGB: settings.ramDiskSizeGB)
+                            } else {
+                                await ramDisk.unmount()
+                            }
+                        }
+                    }
+
+                Picker("RAM Disk 容量（本機實體記憶體：\(ramDisk.systemPhysicalMemoryGB) GB）", selection: $settings.ramDiskSizeGB) {
+                    Text("2 GB").tag(2)
+                    Text("4 GB（推薦）").tag(4)
+                    Text("8 GB").tag(8)
+                    Text("16 GB").tag(16)
+                }
+
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(ramDisk.isMounted ? Color.green : Color.secondary)
+                        .frame(width: 8, height: 8)
+
+                    if ramDisk.isMounted {
+                        Text("已掛載 /Volumes/\(ramDisk.volumeName)（可用 \(ramDisk.formattedBytes(ramDisk.freeBytes)) / 共 \(ramDisk.formattedBytes(ramDisk.totalBytes))）")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("尚未掛載（啟用後會於下載時自動建立，關閉 App 時自動卸載釋放）")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                if let msg = ramDisk.statusMessage {
+                    Text(msg)
+                        .font(.caption)
+                        .foregroundStyle(.tint)
+                }
+
+                HStack {
+                    Button {
+                        Task {
+                            await ramDisk.unmount()
+                            settings.enableRAMDisk = true
+                            await ramDisk.mount(sizeGB: settings.ramDiskSizeGB)
+                        }
+                    } label: {
+                        if ramDisk.isBusy {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text(ramDisk.isMounted ? "套用新容量並重建" : "立即建立並掛載")
+                        }
+                    }
+                    .disabled(ramDisk.isBusy)
+
+                    Button("卸載並釋放記憶體") {
+                        Task {
+                            await ramDisk.unmount()
+                        }
+                    }
+                    .disabled(!ramDisk.isMounted || ramDisk.isBusy)
+
+                    Spacer()
+
+                    Button("重新整理狀態") {
+                        ramDisk.refreshStatus()
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                }
+            }
+
+            Section("記憶體緩衝與磁碟 I/O 最佳化") {
+                Picker("下載寫入緩衝區（--buffer-size）", selection: $settings.downloadBufferSizeMB) {
+                    Text("1 MB（低記憶體）").tag(1)
+                    Text("4 MB").tag(4)
+                    Text("16 MB（推薦，大幅減少零碎寫入）").tag(16)
+                    Text("64 MB（高記憶體大塊寫入）").tag(64)
+                }
+
+                Stepper(
+                    "串流分片併發下載數（HLS/DASH -N）：\(settings.concurrentFragments)",
+                    value: $settings.concurrentFragments,
+                    in: 1...16
+                )
+
+                Toggle("單檔多連線分段加速（aria2c）", isOn: $settings.enableAria2Acceleration)
+                    .disabled(!manager.toolStatus.aria2c.isAvailable)
+
+                if manager.toolStatus.aria2c.isAvailable {
+                    Picker("單檔同時連線數（aria2c -x/-s）", selection: $settings.aria2Connections) {
+                        Text("4 連線").tag(4)
+                        Text("8 連線").tag(8)
+                        Text("16 連線（最高速，推薦）").tag(16)
+                    }
+                    .disabled(!settings.enableAria2Acceleration)
+                } else {
+                    Text("尚未安裝 aria2c，請執行 brew install aria2 後重新偵測工具即可啟用單檔多連線加速。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Toggle("減少檔案時間戳記中繼資料寫入（--no-mtime）", isOn: $settings.minimizeDiskMetadataWrites)
+
+                Text("較大的緩衝區與 RAM Disk 可避免 HLS/DASH 下載時產生大量零碎的 SSD 讀寫，只有最後封裝完成的影片才會一次循序寫入目標資料夾。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .padding()
+        .onAppear {
+            ramDisk.refreshStatus()
+        }
+    }
+
     private var toolsTab: some View {
         Form {
             Section("偵測狀態") {
                 toolRow(info: manager.toolStatus.ytDlp)
                 toolRow(info: manager.toolStatus.ffmpeg)
+                toolRow(info: manager.toolStatus.aria2c)
 
                 HStack {
                     Button {

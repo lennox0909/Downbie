@@ -181,6 +181,22 @@ struct ContentView: View {
                 .frame(width: 130)
             }
 
+            HStack(spacing: 6) {
+                Text("同時下載")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Picker("同時下載", selection: $settings.maxConcurrentDownloads) {
+                    ForEach(1...10, id: \.self) { count in
+                        Text("\(count) 支").tag(count)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 72)
+                .onChange(of: settings.maxConcurrentDownloads) { _, _ in
+                    manager.triggerQueueProcessing()
+                }
+            }
+
             Spacer()
 
             toolStatusPills
@@ -191,9 +207,10 @@ struct ContentView: View {
     }
 
     private var toolStatusPills: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             toolPill(name: "yt-dlp", available: manager.toolStatus.ytDlp.isAvailable)
             toolPill(name: "ffmpeg", available: manager.toolStatus.ffmpeg.isAvailable)
+            toolPill(name: "aria2c", available: manager.toolStatus.aria2c.isAvailable)
         }
     }
 

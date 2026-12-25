@@ -13,6 +13,7 @@ final class UGEBrowserViewModel: NSObject {
     var isLoading: Bool = false
     var canGoBack: Bool = false
     var canGoForward: Bool = false
+    var isMuted: Bool
 
     var userAgentMode: UGEUserAgentMode = .macOSSafari {
         didSet { applyUserAgent(reload: true) }
@@ -31,6 +32,8 @@ final class UGEBrowserViewModel: NSObject {
         let trimmedInitial = initialURL?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.initialTargetURL = (trimmedInitial?.isEmpty == false) ? trimmedInitial : nil
         self.urlInput = self.initialTargetURL ?? UGEBookmarkStore.shared.defaultHomepageURL
+        let defaultMuted = AppSettings.shared.ugeDefaultMuted
+        self.isMuted = defaultMuted
 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
@@ -41,6 +44,13 @@ final class UGEBrowserViewModel: NSObject {
             forMainFrameOnly: false
         )
         config.userContentController.addUserScript(userScript)
+
+        let muteScript = WKUserScript(
+            source: UGEMediaSnifferScript.muteControllerScript(initiallyMuted: defaultMuted),
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: false
+        )
+        config.userContentController.addUserScript(muteScript)
 
         self.webView = WKWebView(frame: .zero, configuration: config)
         super.init()
@@ -133,6 +143,16 @@ final class UGEBrowserViewModel: NSObject {
     func clearSniffed() {
         sniffedItems.removeAll()
         seenURLs.removeAll()
+    }
+
+    func toggleMute() {
+        isMuted.toggle()
+        applyMuteState()
+    }
+
+    func applyMuteState() {
+        let flag = isMuted ? "true" : "false"
+        webView.evaluateJavaScript("if (window.__downbieSetMuted) { window.__downbieSetMuted(\(flag)); }")
     }
 
     func rescanPage() {
@@ -235,6 +255,7 @@ extension UGEBrowserViewModel: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         syncNavigationState()
+        applyMuteState()
         rescanPage()
     }
 

@@ -104,6 +104,15 @@ struct UGEBrowserView: View {
                 }
 
             Button {
+                viewModel.toggleMute()
+            } label: {
+                Image(systemName: viewModel.isMuted ? "speaker.slash.fill" : "speaker.wave.2")
+                    .foregroundStyle(viewModel.isMuted ? Color.orange : Color.secondary)
+            }
+            .buttonStyle(.borderless)
+            .help(viewModel.isMuted ? "目前為靜音模式（點擊取消靜音）" : "點擊切換為靜音模式")
+
+            Button {
                 viewModel.toggleCurrentPageBookmark()
             } label: {
                 Image(systemName: viewModel.isCurrentPageBookmarked ? "star.fill" : "star")

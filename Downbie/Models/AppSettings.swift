@@ -72,6 +72,39 @@ final class AppSettings {
         didSet { defaults.set(handoffToPermute, forKey: Keys.handoffToPermute) }
     }
 
+    // Memory & Disk I/O optimization
+    var enableRAMDisk: Bool {
+        didSet { defaults.set(enableRAMDisk, forKey: Keys.enableRAMDisk) }
+    }
+
+    var ramDiskSizeGB: Int {
+        didSet { defaults.set(ramDiskSizeGB, forKey: Keys.ramDiskSizeGB) }
+    }
+
+    var downloadBufferSizeMB: Int {
+        didSet { defaults.set(downloadBufferSizeMB, forKey: Keys.downloadBufferSizeMB) }
+    }
+
+    var concurrentFragments: Int {
+        didSet { defaults.set(concurrentFragments, forKey: Keys.concurrentFragments) }
+    }
+
+    var minimizeDiskMetadataWrites: Bool {
+        didSet { defaults.set(minimizeDiskMetadataWrites, forKey: Keys.minimizeDiskMetadataWrites) }
+    }
+
+    var enableAria2Acceleration: Bool {
+        didSet { defaults.set(enableAria2Acceleration, forKey: Keys.enableAria2Acceleration) }
+    }
+
+    var aria2Connections: Int {
+        didSet { defaults.set(aria2Connections, forKey: Keys.aria2Connections) }
+    }
+
+    var ugeDefaultMuted: Bool {
+        didSet { defaults.set(ugeDefaultMuted, forKey: Keys.ugeDefaultMuted) }
+    }
+
     var outputDirectoryURL: URL {
         URL(fileURLWithPath: (outputDirectoryPath as NSString).expandingTildeInPath, isDirectory: true)
     }
@@ -81,6 +114,7 @@ final class AppSettings {
         let activeScript = (enablePostprocessScript && !trimmedScript.isEmpty)
             ? (trimmedScript as NSString).expandingTildeInPath
             : nil
+        let ramTempDir = enableRAMDisk ? RAMDiskManager.shared.activeTempDirectoryIfAvailable() : nil
 
         return DownloadOptions(
             quality: defaultQuality,
@@ -89,7 +123,13 @@ final class AppSettings {
             subtitleLanguages: subtitleLanguages,
             postprocess: defaultPostprocess,
             outputDirectory: outputDirectoryURL,
-            postprocessScriptPath: activeScript
+            postprocessScriptPath: activeScript,
+            tempDirectory: ramTempDir,
+            bufferSizeMB: downloadBufferSizeMB,
+            concurrentFragments: concurrentFragments,
+            minimizeDiskMetadataWrites: minimizeDiskMetadataWrites,
+            enableAria2Acceleration: enableAria2Acceleration,
+            aria2Connections: aria2Connections
         )
     }
 
@@ -110,6 +150,14 @@ final class AppSettings {
         static let mcpPort = "downbie.mcpPort"
         static let notifyOnComplete = "downbie.notifyOnComplete"
         static let handoffToPermute = "downbie.handoffToPermute"
+        static let enableRAMDisk = "downbie.enableRAMDisk"
+        static let ramDiskSizeGB = "downbie.ramDiskSizeGB"
+        static let downloadBufferSizeMB = "downbie.downloadBufferSizeMB"
+        static let concurrentFragments = "downbie.concurrentFragments"
+        static let minimizeDiskMetadataWrites = "downbie.minimizeDiskMetadataWrites"
+        static let enableAria2Acceleration = "downbie.enableAria2Acceleration"
+        static let aria2Connections = "downbie.aria2Connections"
+        static let ugeDefaultMuted = "downbie.ugeDefaultMuted"
     }
 
     private init() {
@@ -159,5 +207,33 @@ final class AppSettings {
             self.notifyOnComplete = defaults.bool(forKey: Keys.notifyOnComplete)
         }
         self.handoffToPermute = defaults.bool(forKey: Keys.handoffToPermute)
+
+        self.enableRAMDisk = defaults.bool(forKey: Keys.enableRAMDisk)
+
+        let savedRAMGB = defaults.integer(forKey: Keys.ramDiskSizeGB)
+        self.ramDiskSizeGB = savedRAMGB > 0 ? savedRAMGB : 4
+
+        let savedBufferMB = defaults.integer(forKey: Keys.downloadBufferSizeMB)
+        self.downloadBufferSizeMB = savedBufferMB > 0 ? savedBufferMB : 16
+
+        let savedFragments = defaults.integer(forKey: Keys.concurrentFragments)
+        self.concurrentFragments = (1...16).contains(savedFragments) ? savedFragments : 4
+
+        if defaults.object(forKey: Keys.minimizeDiskMetadataWrites) == nil {
+            self.minimizeDiskMetadataWrites = true
+        } else {
+            self.minimizeDiskMetadataWrites = defaults.bool(forKey: Keys.minimizeDiskMetadataWrites)
+        }
+
+        if defaults.object(forKey: Keys.enableAria2Acceleration) == nil {
+            self.enableAria2Acceleration = true
+        } else {
+            self.enableAria2Acceleration = defaults.bool(forKey: Keys.enableAria2Acceleration)
+        }
+
+        let savedAria2Conn = defaults.integer(forKey: Keys.aria2Connections)
+        self.aria2Connections = (1...16).contains(savedAria2Conn) ? savedAria2Conn : 16
+
+        self.ugeDefaultMuted = defaults.bool(forKey: Keys.ugeDefaultMuted)
     }
 }

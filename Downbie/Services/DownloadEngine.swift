@@ -59,6 +59,7 @@ actor DownloadEngine {
         options: DownloadOptions,
         ytDlpPath: String,
         ffmpegPath: String?,
+        aria2cPath: String? = nil,
         onEvent: @escaping @Sendable (DownloadEvent) -> Void
     ) async throws -> URL? {
         cancelledIDs.remove(id)
@@ -108,6 +109,7 @@ actor DownloadEngine {
             url: url,
             options: options,
             ffmpegPath: ffmpegPath,
+            aria2cPath: aria2cPath,
             preferredFilenameTitle: resolvedTitle
         )
         let capturedFileURL = LockedBox<URL?>(nil)
@@ -150,6 +152,13 @@ actor DownloadEngine {
                         onEvent(.progress(fraction: fraction, speed: cleanSpeed, eta: cleanEta))
                     }
                 }
+            } else if let ariaProgress = Self.parseAria2Progress(line) {
+                onEvent(.stageChanged(.downloading))
+                onEvent(.progress(
+                    fraction: ariaProgress.fraction,
+                    speed: ariaProgress.speed,
+                    eta: ariaProgress.eta
+                ))
             } else if line.hasPrefix("DOWNBIE_FILE|") {
                 let path = String(line.dropFirst("DOWNBIE_FILE|".count))
                     .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -215,6 +224,7 @@ actor DownloadEngine {
         url: URL,
         options: DownloadOptions,
         ffmpegPath: String?,
+        aria2cPath: String?,
         preferredFilenameTitle: String?
     ) -> [String] {
         let outputTemplate: String
@@ -231,9 +241,14 @@ actor DownloadEngine {
             outputTemplate = "%(title).180B.%(ext)s"
         }
 
+        let bufferMB = max(1, options.bufferSizeMB ?? 16)
+        let fragments = max(1, min(16, options.concurrentFragments ?? 4))
+
         var args: [String] = [
             "--continue",
             "--part",
+            "--buffer-size", "\(bufferMB)M",
+            "-N", "\(fragments)",
             "--progress",
             "--progress-delta", "0.2",
             "--newline",
@@ -244,6 +259,26 @@ actor DownloadEngine {
             "-P", options.outputDirectory.path,
             "-o", outputTemplate
         ]
+
+        if let tempDir = options.tempDirectory {
+            args.append(contentsOf: ["-P", "temp:\(tempDir.path)"])
+        }
+
+        if options.minimizeDiskMetadataWrites ?? true {
+            args.append("--no-mtime")
+        }
+
+        // Single-file multi-connection acceleration via aria2c for HTTP/HTTPS streams
+        // (HLS/DASH remain on yt-dlp's native multi-fragment downloader with -N)
+        if options.enableAria2Acceleration == true,
+           let aria2cPath, !aria2cPath.isEmpty {
+            let conn = max(1, min(16, options.aria2Connections ?? 16))
+            let cacheMB = max(16, min(128, bufferMB * 2))
+            args.append(contentsOf: [
+                "--downloader", "http,https:\(aria2cPath)",
+                "--downloader-args", "aria2c:-x \(conn) -s \(conn) -k 1M --disk-cache=\(cacheMB)M --file-allocation=none --summary-interval=1 --console-log-level=warn"
+            ])
+        }
 
         if let ffmpegPath {
             let ffmpegDir = (ffmpegPath as NSString).deletingLastPathComponent
@@ -474,6 +509,35 @@ actor DownloadEngine {
             message = String(line[msgRange])
         }
         return (clamped, message)
+    }
+
+    /// Parses aria2c progress lines like `[#a1b2c3 12MiB/100MiB(12%) CN:16 DL:18MiB ETA:4s]`
+    nonisolated static func parseAria2Progress(_ line: String) -> (fraction: Double, speed: String, eta: String)? {
+        guard line.contains("[#"), line.contains("%)") else { return nil }
+
+        let pctPattern = #"\((\d{1,3})%\)"#
+        guard let pctRegex = try? NSRegularExpression(pattern: pctPattern),
+              let pctMatch = pctRegex.firstMatch(in: line, range: NSRange(line.startIndex..<line.endIndex, in: line)),
+              let pctRange = Range(pctMatch.range(at: 1), in: line),
+              let pctVal = Double(line[pctRange]) else {
+            return nil
+        }
+
+        var speed = ""
+        if let speedRegex = try? NSRegularExpression(pattern: #"DL:([^\s\]]+)"#),
+           let speedMatch = speedRegex.firstMatch(in: line, range: NSRange(line.startIndex..<line.endIndex, in: line)),
+           let speedRange = Range(speedMatch.range(at: 1), in: line) {
+            speed = String(line[speedRange]) + "/s"
+        }
+
+        var eta = ""
+        if let etaRegex = try? NSRegularExpression(pattern: #"ETA:([^\s\]]+)"#),
+           let etaMatch = etaRegex.firstMatch(in: line, range: NSRange(line.startIndex..<line.endIndex, in: line)),
+           let etaRange = Range(etaMatch.range(at: 1), in: line) {
+            eta = String(line[etaRange])
+        }
+
+        return (min(max(pctVal / 100.0, 0), 1), speed, eta)
     }
 
     /// Chooses a clean media title: uses yt-dlp's extracted title if meaningful, otherwise falls back to the webpage/media title.

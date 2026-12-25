@@ -156,4 +156,78 @@ enum UGEMediaSnifferScript {
         window.addEventListener('load', scanMediaElements);
     })();
     """
+
+    static func muteControllerScript(initiallyMuted: Bool) -> String {
+        """
+        (function() {
+            if (window.__downbieMuteInstalled) return;
+            window.__downbieMuteInstalled = true;
+            window.__downbieMuted = \(initiallyMuted ? "true" : "false");
+
+            function applyMuteToElement(el) {
+                if (!el) return;
+                try {
+                    if (window.__downbieMuted) {
+                        if (!el.muted) el.muted = true;
+                    } else {
+                        if (el.muted) el.muted = false;
+                    }
+                } catch (e) {}
+            }
+
+            function applyMuteAll() {
+                document.querySelectorAll('video, audio').forEach(applyMuteToElement);
+            }
+
+            function propagateToFrames(muted) {
+                document.querySelectorAll('iframe').forEach(function(frame) {
+                    try {
+                        if (frame.contentWindow) {
+                            frame.contentWindow.postMessage({ type: '__downbieSetMuted', muted: muted }, '*');
+                        }
+                    } catch (e) {}
+                });
+            }
+
+            window.__downbieSetMuted = function(muted) {
+                window.__downbieMuted = !!muted;
+                applyMuteAll();
+                propagateToFrames(window.__downbieMuted);
+            };
+
+            window.addEventListener('message', function(e) {
+                if (e.data && e.data.type === '__downbieSetMuted') {
+                    window.__downbieSetMuted(e.data.muted);
+                }
+            });
+
+            ['play', 'playing', 'loadedmetadata', 'volumechange'].forEach(function(evt) {
+                document.addEventListener(evt, function(e) {
+                    if (window.__downbieMuted && e.target && (e.target.tagName === 'VIDEO' || e.target.tagName === 'AUDIO')) {
+                        applyMuteToElement(e.target);
+                    }
+                }, true);
+            });
+
+            const muteObserver = new MutationObserver(function() {
+                if (window.__downbieMuted) {
+                    applyMuteAll();
+                }
+            });
+
+            function startMuteObserving() {
+                if (window.__downbieMuted) applyMuteAll();
+                if (document.documentElement) {
+                    muteObserver.observe(document.documentElement, { childList: true, subtree: true });
+                }
+            }
+
+            if (document.readyState === 'loading') {
+                window.addEventListener('DOMContentLoaded', startMuteObserving);
+            } else {
+                startMuteObserving();
+            }
+        })();
+        """
+    }
 }

@@ -13,6 +13,7 @@ struct ToolInfo: Equatable, Sendable {
 struct ToolEnvironmentStatus: Equatable, Sendable {
     var ytDlp: ToolInfo = ToolInfo(name: "yt-dlp", path: nil, version: nil)
     var ffmpeg: ToolInfo = ToolInfo(name: "ffmpeg", path: nil, version: nil)
+    var aria2c: ToolInfo = ToolInfo(name: "aria2c", path: nil, version: nil)
 
     var isReadyForDownload: Bool {
         ytDlp.isAvailable
@@ -59,9 +60,11 @@ enum ToolLocator {
     static func inspectEnvironment(customYtDlp: String, customFFmpeg: String) async -> ToolEnvironmentStatus {
         let ytDlpPath = locate(binary: "yt-dlp", customPath: customYtDlp)
         let ffmpegPath = locate(binary: "ffmpeg", customPath: customFFmpeg)
+        let aria2cPath = locate(binary: "aria2c")
 
         async let ytVersion = ytDlpPath != nil ? readFirstLineOutput(executable: ytDlpPath!, arguments: ["--version"]) : nil
         async let ffVersion = ffmpegPath != nil ? readFirstLineOutput(executable: ffmpegPath!, arguments: ["-version"]) : nil
+        async let ariaVersion = aria2cPath != nil ? readFirstLineOutput(executable: aria2cPath!, arguments: ["--version"]) : nil
 
         let cleanedFFVersion = await ffVersion.map { line -> String in
             let parts = line.split(separator: " ")
@@ -71,9 +74,18 @@ enum ToolLocator {
             return line
         }
 
+        let cleanedAriaVersion = await ariaVersion.map { line -> String in
+            let parts = line.split(separator: " ")
+            if parts.count >= 3, parts[0] == "aria2", parts[1] == "version" {
+                return String(parts[2])
+            }
+            return line
+        }
+
         return ToolEnvironmentStatus(
             ytDlp: ToolInfo(name: "yt-dlp", path: ytDlpPath, version: await ytVersion),
-            ffmpeg: ToolInfo(name: "ffmpeg", path: ffmpegPath, version: cleanedFFVersion)
+            ffmpeg: ToolInfo(name: "ffmpeg", path: ffmpegPath, version: cleanedFFVersion),
+            aria2c: ToolInfo(name: "aria2c", path: aria2cPath, version: cleanedAriaVersion)
         )
     }
 
