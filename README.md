@@ -9,6 +9,7 @@
   - 支援直接拖放網址至主視窗或 Dock 圖示。
   - 支援 `⌘V` / `⇧⌘V` 快速貼上剪貼簿網址、`⌘N` 批次輸入多筆網址與覆寫選項。
   - 支援頂部**選單列模式（MenuBarExtra）**，隨時快速貼上與檢視進度。
+  - 主視窗工具列提供分頁切換（下載佇列／內建搜尋／歷史紀錄）與一鍵「**設定**」按鈕（等同 `⌘,`）。
   - 支援自訂 URL Scheme：`downbie://download?url=<encoded_url>&title=<encoded_title>`。
   - **Chrome / Edge / Arc 瀏覽器擴充功能（Manifest V3）**：點擊工具列圖示或右鍵選單即可一鍵將網頁或連結送入 Downbie 下載。
 - **高畫質、字幕與現代編碼**：

@@ -68,13 +68,21 @@ struct ContentView: View {
         }
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Picker("檢視模式", selection: $selectedTab) {
-                    ForEach(MainTab.allCases) { tab in
-                        Text(tab.rawValue).tag(tab)
+                HStack(spacing: 8) {
+                    Picker("檢視模式", selection: $selectedTab) {
+                        ForEach(MainTab.allCases) { tab in
+                            Text(tab.rawValue).tag(tab)
+                        }
                     }
+                    .pickerStyle(.segmented)
+                    .frame(width: 260)
+
+                    SettingsLink {
+                        Label("設定", systemImage: "gearshape")
+                    }
+                    .labelStyle(.titleAndIcon)
+                    .help("開啟設定視窗 (⌘,)")
                 }
-                .pickerStyle(.segmented)
-                .frame(width: 260)
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
