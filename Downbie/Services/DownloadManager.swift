@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Observation
+import UserNotifications
 
 @MainActor
 @Observable
@@ -139,27 +140,39 @@ final class DownloadManager {
 
     @discardableResult
     func enqueue(urls: [URL], customOptions: DownloadOptions? = nil) -> Int {
-        let normalized = Self.deduplicate(urls.compactMap(Self.normalizeIncomingURL))
-        guard !normalized.isEmpty else { return 0 }
+        var parsedEntries: [(url: URL, title: String?)] = []
+        var seen = Set<String>()
 
-        let options = customOptions ?? settings.makeCurrentOptions()
+        for rawURL in urls {
+            guard let parsed = Self.parseIncomingURL(rawURL) else { continue }
+            if seen.insert(parsed.url.absoluteString).inserted {
+                parsedEntries.append(parsed)
+            }
+        }
+        guard !parsedEntries.isEmpty else { return 0 }
+
         var duplicateCount = 0
-        for url in normalized {
-            if history.contains(url: url) {
+        for entry in parsedEntries {
+            if history.contains(url: entry.url) {
                 duplicateCount += 1
             }
-            let item = DownloadItem(sourceURL: url, options: options)
+            var options = customOptions ?? settings.makeCurrentOptions()
+            if (options.suggestedTitle == nil || options.suggestedTitle?.isEmpty == true),
+               let title = entry.title, !title.isEmpty {
+                options.suggestedTitle = title
+            }
+            let item = DownloadItem(sourceURL: entry.url, options: options)
             items.insert(item, at: 0)
         }
 
         saveQueue()
         if duplicateCount > 0 {
-            showNotice("已加入 \(normalized.count) 個任務（其中 \(duplicateCount) 個曾下載過）")
+            showNotice("已加入 \(parsedEntries.count) 個任務（其中 \(duplicateCount) 個曾下載過）")
         } else {
-            showNotice("已加入 \(normalized.count) 個下載任務")
+            showNotice("已加入 \(parsedEntries.count) 個下載任務")
         }
         processQueue()
-        return normalized.count
+        return parsedEntries.count
     }
 
     func cancel(_ item: DownloadItem) {
@@ -295,6 +308,7 @@ final class DownloadManager {
                     item.status = .completed
                     history.recordCompletion(of: item)
                     saveQueue()
+                    handleCompletionIntegrations(for: item)
                 }
             } catch DownloadEngineError.cancelled {
                 if !isTerminating {
@@ -337,20 +351,70 @@ final class DownloadManager {
         }
     }
 
-    static func normalizeIncomingURL(_ url: URL) -> URL? {
+    static func findPermuteAppURL() -> URL? {
+        let candidates = [
+            "/Applications/Permute 3.app",
+            "/Applications/Permute.app"
+        ]
+        for path in candidates where FileManager.default.fileExists(atPath: path) {
+            return URL(fileURLWithPath: path)
+        }
+        return NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.charliemonroe.Permute-3")
+            ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.charliemonroe.Permute")
+    }
+
+    private func handleCompletionIntegrations(for item: DownloadItem) {
+        if settings.notifyOnComplete {
+            sendCompletionNotification(title: item.title)
+        }
+
+        if settings.handoffToPermute,
+           let fileURL = item.outputFileURL,
+           FileManager.default.fileExists(atPath: fileURL.path),
+           let permuteURL = Self.findPermuteAppURL() {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = false
+            NSWorkspace.shared.open([fileURL], withApplicationAt: permuteURL, configuration: config)
+        }
+    }
+
+    private func sendCompletionNotification(title: String) {
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            guard granted else { return }
+            let content = UNMutableNotificationContent()
+            content.title = "Downbie 下載完成"
+            content.body = title
+            content.sound = .default
+
+            let request = UNNotificationRequest(
+                identifier: UUID().uuidString,
+                content: content,
+                trigger: nil
+            )
+            center.add(request)
+        }
+    }
+
+    static func parseIncomingURL(_ url: URL) -> (url: URL, title: String?)? {
         guard let scheme = url.scheme?.lowercased() else { return nil }
         if scheme == "http" || scheme == "https" {
-            return url
+            return (url, nil)
         }
-        // Support downbie://download?url=https://...
+        // Support downbie://download?url=https://...&title=...
         if scheme == "downbie" {
             let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
             if let raw = components?.queryItems?.first(where: { $0.name == "url" })?.value,
                let target = URL(string: raw) {
-                return target
+                let title = components?.queryItems?.first(where: { $0.name == "title" })?.value
+                return (target, title)
             }
         }
         return nil
+    }
+
+    static func normalizeIncomingURL(_ url: URL) -> URL? {
+        parseIncomingURL(url)?.url
     }
 
     private static func deduplicate(_ urls: [URL]) -> [URL] {

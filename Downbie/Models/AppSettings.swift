@@ -64,6 +64,14 @@ final class AppSettings {
         didSet { defaults.set(mcpPort, forKey: Keys.mcpPort) }
     }
 
+    var notifyOnComplete: Bool {
+        didSet { defaults.set(notifyOnComplete, forKey: Keys.notifyOnComplete) }
+    }
+
+    var handoffToPermute: Bool {
+        didSet { defaults.set(handoffToPermute, forKey: Keys.handoffToPermute) }
+    }
+
     var outputDirectoryURL: URL {
         URL(fileURLWithPath: (outputDirectoryPath as NSString).expandingTildeInPath, isDirectory: true)
     }
@@ -100,6 +108,8 @@ final class AppSettings {
         static let postprocessScriptPath = "downbie.postprocessScriptPath"
         static let enableMCPServer = "downbie.enableMCPServer"
         static let mcpPort = "downbie.mcpPort"
+        static let notifyOnComplete = "downbie.notifyOnComplete"
+        static let handoffToPermute = "downbie.handoffToPermute"
     }
 
     private init() {
@@ -142,5 +152,12 @@ final class AppSettings {
         self.enableMCPServer = defaults.bool(forKey: Keys.enableMCPServer)
         let savedPort = defaults.integer(forKey: Keys.mcpPort)
         self.mcpPort = (1024...65535).contains(savedPort) ? savedPort : 41920
+
+        if defaults.object(forKey: Keys.notifyOnComplete) == nil {
+            self.notifyOnComplete = true
+        } else {
+            self.notifyOnComplete = defaults.bool(forKey: Keys.notifyOnComplete)
+        }
+        self.handoffToPermute = defaults.bool(forKey: Keys.handoffToPermute)
     }
 }

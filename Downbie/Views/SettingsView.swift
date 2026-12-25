@@ -50,6 +50,7 @@ struct SettingsView: View {
                     in: 1...6
                 )
                 Toggle("在頂部選單列顯示 Downbie", isOn: $settings.showInMenuBar)
+                Toggle("下載完成時顯示系統通知", isOn: $settings.notifyOnComplete)
             }
         }
         .formStyle(.grouped)
@@ -77,6 +78,14 @@ struct SettingsView: View {
                     ForEach(PostprocessMode.allCases) { mode in
                         Text(mode.displayName).tag(mode)
                     }
+                }
+
+                Toggle("下載完成後自動交由 Permute 開啟", isOn: $settings.handoffToPermute)
+                    .disabled(DownloadManager.findPermuteAppURL() == nil)
+                if DownloadManager.findPermuteAppURL() == nil {
+                    Text("尚未在本機偵測到 Permute（安裝後即可自動啟用串接）")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
 

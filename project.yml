@@ -10,6 +10,7 @@ fileGroups:
   - .gitignore
   - README.md
   - project.yml
+  - BrowserExtension
 
 settings:
   base:

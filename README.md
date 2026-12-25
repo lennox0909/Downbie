@@ -9,7 +9,8 @@
   - 支援直接拖放網址至主視窗或 Dock 圖示。
   - 支援 `⌘V` / `⇧⌘V` 快速貼上剪貼簿網址、`⌘N` 批次輸入多筆網址與覆寫選項。
   - 支援頂部**選單列模式（MenuBarExtra）**，隨時快速貼上與檢視進度。
-  - 支援自訂 URL Scheme：`downbie://download?url=<encoded_url>`。
+  - 支援自訂 URL Scheme：`downbie://download?url=<encoded_url>&title=<encoded_title>`。
+  - **Chrome / Edge / Arc 瀏覽器擴充功能（Manifest V3）**：點擊工具列圖示或右鍵選單即可一鍵將網頁或連結送入 Downbie 下載。
 - **高畫質、字幕與現代編碼**：
   - 最高支援 **4K / 原始最高畫質**、1080p、720p，以及 **純音訊提取（MP3 / M4A / FLAC）**。
   - 支援自動下載多語系字幕（獨立 `.srt` 或內嵌軟字幕）。
@@ -25,7 +26,8 @@
 - **內建影片搜尋與歷史紀錄**：
   - 直接在 App 內搜尋 YouTube / Bilibili 影片並一鍵下載。
   - 歷史紀錄支援篩選、開啟檔案、在 Finder 中顯示與防重複下載提示。
-- **自動化後製腳本（Shell Script）**：
+- **自動化後製腳本、Permute 串接與系統通知**：
+  - 下載完成後可發送 macOS 系統通知，並支援自動將檔案交由 **Permute** 開啟轉檔。
   - 下載完成後可自動觸發自訂 `.sh` / `.zsh` 腳本（傳入 `DOWNBIE_FILE`、`DOWNBIE_URL`、`DOWNBIE_DIR` 環境變數）。
   - 支援於 `stdout` 輸出 `Downbie_progress(0.75, "處理中...")` 即時回報進度至原生進度條。
 - **本地端 MCP 伺服器（Agent Access）**：
@@ -52,6 +54,13 @@ open Downbie.xcodeproj
 ```
 
 開啟 Xcode 後直接按下 **`⌘R`** 即可編譯並啟動 Downbie。
+
+## 安裝瀏覽器擴充功能（Chrome / Edge / Arc / Brave）
+
+1. 在瀏覽器開啟 `chrome://extensions`（或 `edge://extensions`）。
+2. 開啟右上角的「**開發人員模式**」。
+3. 點擊「**載入未封裝項目**」，選擇本專案中的 `BrowserExtension/` 資料夾即可。
+4. 在任何影音網頁點擊工具列 Downbie 圖示，或在連結上按右鍵選擇「使用 Downbie 下載」，即可一鍵送入 Downbie。
 
 ## 專案結構
 

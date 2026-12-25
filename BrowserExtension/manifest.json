@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "Downbie 瀏覽器助手",
+  "version": "1.0.0",
+  "description": "一鍵將目前網頁或影片連結傳送至本機 Downbie macOS 應用程式下載。",
+  "permissions": [
+    "tabs",
+    "contextMenus",
+    "alarms"
+  ],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "使用 Downbie 下載此頁面",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "background": {
+    "service_worker": "service-worker.js"
+  }
+}
