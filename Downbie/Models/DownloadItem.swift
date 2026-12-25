@@ -35,6 +35,8 @@ enum DownloadStatus: Equatable, Codable, Sendable {
 struct DownloadItemSnapshot: Codable, Sendable {
     let id: UUID
     let sourceURL: URL
+    let pageURL: URL?
+    let mediaURL: URL?
     let createdAt: Date
     let options: DownloadOptions
     let title: String
@@ -52,6 +54,8 @@ struct DownloadItemSnapshot: Codable, Sendable {
 final class DownloadItem: Identifiable {
     let id: UUID
     let sourceURL: URL
+    var pageURL: URL?
+    var mediaURL: URL?
     let createdAt: Date
     var options: DownloadOptions
 
@@ -76,6 +80,8 @@ final class DownloadItem: Identifiable {
     ) {
         self.id = id
         self.sourceURL = sourceURL
+        self.pageURL = options.refererURL ?? sourceURL
+        self.mediaURL = sourceURL
         self.options = options
         self.createdAt = createdAt
         if let suggested = options.suggestedTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -89,6 +95,8 @@ final class DownloadItem: Identifiable {
     init(snapshot: DownloadItemSnapshot) {
         self.id = snapshot.id
         self.sourceURL = snapshot.sourceURL
+        self.pageURL = snapshot.pageURL ?? snapshot.options.refererURL ?? snapshot.sourceURL
+        self.mediaURL = snapshot.mediaURL ?? snapshot.sourceURL
         self.createdAt = snapshot.createdAt
         self.options = snapshot.options
         self.title = snapshot.title
@@ -105,6 +113,8 @@ final class DownloadItem: Identifiable {
         DownloadItemSnapshot(
             id: id,
             sourceURL: sourceURL,
+            pageURL: pageURL,
+            mediaURL: mediaURL,
             createdAt: createdAt,
             options: options,
             title: title,

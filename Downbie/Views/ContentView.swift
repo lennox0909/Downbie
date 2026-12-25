@@ -93,11 +93,11 @@ struct ContentView: View {
                 .help("手動輸入多個網址與選項 (⌘N)")
 
                 Button {
-                    openWindow(id: "uge-browser")
+                    openWindow(id: "uge-browser", value: UGEWindowRequest())
                 } label: {
                     Label("內建瀏覽器", systemImage: "safari")
                 }
-                .help("開啟使用者引導提取（UGE）瀏覽器進行登入與媒體嗅探 (⌘B)")
+                .help("開啟使用者引導提取（UGE）瀏覽器視窗 (⌘B)")
 
                 Button {
                     manager.openDownloadFolder()

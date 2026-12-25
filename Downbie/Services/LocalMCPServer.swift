@@ -274,6 +274,8 @@ final class LocalMCPServer {
                     "id": item.id.uuidString,
                     "title": item.title,
                     "url": item.sourceURL.absoluteString,
+                    "page_url": (item.pageURL ?? item.sourceURL).absoluteString,
+                    "media_url": (item.mediaURL ?? item.sourceURL).absoluteString,
                     "status": item.status.displayLabel,
                     "progress_percent": Int(item.progress * 100)
                 ]
@@ -290,6 +292,8 @@ final class LocalMCPServer {
                 var entry: [String: Any] = [
                     "title": rec.title,
                     "url": rec.sourceURL.absoluteString,
+                    "page_url": rec.effectivePageURL.absoluteString,
+                    "media_url": rec.effectiveMediaURL.absoluteString,
                     "quality": rec.qualityLabel,
                     "completed_at": ISO8601DateFormatter().string(from: rec.completedAt)
                 ]

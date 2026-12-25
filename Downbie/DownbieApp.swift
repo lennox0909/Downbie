@@ -1,8 +1,23 @@
 import AppKit
 import SwiftUI
 
+struct UGEWindowRequest: Hashable, Codable, Sendable {
+    let id: UUID
+    let initialURL: String?
+
+    init(id: UUID = UUID(), initialURL: String? = nil) {
+        self.id = id
+        self.initialURL = initialURL
+    }
+}
+
 final class DownbieAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let iconImage = NSImage(contentsOf: iconURL) {
+            NSApp.applicationIconImage = iconImage
+        }
+
         let settings = AppSettings.shared
         if settings.enableMCPServer {
             LocalMCPServer.shared.start(port: UInt16(clamping: settings.mcpPort))
@@ -48,17 +63,19 @@ struct DownbieApp: App {
 
                 Divider()
 
-                Button("開啟內建瀏覽器（UGE 媒體嗅探）") {
-                    openWindow(id: "uge-browser")
+                Button("開啟新 UGE 瀏覽器視窗") {
+                    openWindow(id: "uge-browser", value: UGEWindowRequest())
                 }
                 .keyboardShortcut("b", modifiers: .command)
             }
         }
 
-        Window("使用者引導提取（UGE）", id: "uge-browser") {
-            UGEBrowserView(manager: manager)
+        WindowGroup("使用者引導提取（UGE）", id: "uge-browser", for: UGEWindowRequest.self) { $request in
+            UGEBrowserView(manager: manager, initialURL: request?.initialURL)
         }
         .defaultSize(width: 1080, height: 680)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
 
         MenuBarExtra(isInserted: $settings.showInMenuBar) {
             MenuBarView(manager: manager, settings: settings)

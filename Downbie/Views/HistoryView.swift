@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct HistoryView: View {
+    @Environment(\.openWindow) private var openWindow
     @Bindable var manager: DownloadManager
     let onSwitchToDownloads: () -> Void
 
@@ -15,6 +16,8 @@ struct HistoryView: View {
                 || ($0.uploader?.lowercased().contains(q) ?? false)
                 || $0.hostLabel.lowercased().contains(q)
                 || $0.sourceURL.absoluteString.lowercased().contains(q)
+                || ($0.pageURL?.absoluteString.lowercased().contains(q) ?? false)
+                || ($0.mediaURL?.absoluteString.lowercased().contains(q) ?? false)
         }
     }
 
@@ -101,11 +104,45 @@ struct HistoryView: View {
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
+
+                HStack(spacing: 4) {
+                    Image(systemName: "globe")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text("來源網頁：\(record.effectivePageURL.absoluteString)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(record.effectivePageURL.absoluteString)
+                }
+
+                if record.effectiveMediaURL.absoluteString != record.effectivePageURL.absoluteString {
+                    HStack(spacing: 4) {
+                        Image(systemName: "link")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                        Text("媒體連結：\(record.effectiveMediaURL.absoluteString)")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(record.effectiveMediaURL.absoluteString)
+                    }
+                }
             }
 
             Spacer()
 
             HStack(spacing: 8) {
+                Button {
+                    NSWorkspace.shared.open(record.effectivePageURL)
+                } label: {
+                    Image(systemName: "safari")
+                }
+                .buttonStyle(.borderless)
+                .help("開啟來源網頁")
+
                 if let fileURL = record.outputFileURL, record.fileExists {
                     Button {
                         NSWorkspace.shared.open(fileURL)
@@ -147,5 +184,22 @@ struct HistoryView: View {
             .font(.title3)
         }
         .padding(.vertical, 4)
+        .contextMenu {
+            Button("複製來源網頁 URL") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(record.effectivePageURL.absoluteString, forType: .string)
+            }
+            Button("以預設瀏覽器開啟來源網頁") {
+                NSWorkspace.shared.open(record.effectivePageURL)
+            }
+            Button("以 UGE 瀏覽器開啟來源網頁") {
+                openWindow(id: "uge-browser", value: UGEWindowRequest(initialURL: record.effectivePageURL.absoluteString))
+            }
+            Divider()
+            Button("複製媒體 URL") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(record.effectiveMediaURL.absoluteString, forType: .string)
+            }
+        }
     }
 }

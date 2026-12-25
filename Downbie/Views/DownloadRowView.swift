@@ -1,6 +1,9 @@
+import AppKit
 import SwiftUI
 
 struct DownloadRowView: View {
+    @Environment(\.openWindow) private var openWindow
+
     let item: DownloadItem
     let onCancel: () -> Void
     let onRetry: () -> Void
@@ -48,12 +51,68 @@ struct DownloadRowView: View {
                 }
 
                 progressOrErrorView
+                urlDetailsView
             }
 
             actionButtons
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 4)
+        .contextMenu {
+            if let pageURL = item.pageURL {
+                Button("複製來源網頁 URL") {
+                    copyToPasteboard(pageURL.absoluteString)
+                }
+                Button("以預設瀏覽器開啟來源網頁") {
+                    NSWorkspace.shared.open(pageURL)
+                }
+                Button("以 UGE 瀏覽器開啟來源網頁") {
+                    openWindow(id: "uge-browser", value: UGEWindowRequest(initialURL: pageURL.absoluteString))
+                }
+            }
+            if let mediaURL = item.mediaURL {
+                Divider()
+                Button("複製媒體 URL") {
+                    copyToPasteboard(mediaURL.absoluteString)
+                }
+            }
+        }
+    }
+
+    private var urlDetailsView: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let pageURL = item.pageURL {
+                HStack(spacing: 4) {
+                    Image(systemName: "globe")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text("來源網頁：\(pageURL.absoluteString)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(pageURL.absoluteString)
+                }
+            }
+            if let mediaURL = item.mediaURL, mediaURL.absoluteString != item.pageURL?.absoluteString {
+                HStack(spacing: 4) {
+                    Image(systemName: "link")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                    Text("媒體連結：\(mediaURL.absoluteString)")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(mediaURL.absoluteString)
+                }
+            }
+        }
+    }
+
+    private func copyToPasteboard(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     private var thumbnailView: some View {

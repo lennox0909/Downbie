@@ -5,7 +5,9 @@ import WebKit
 @MainActor
 @Observable
 final class UGEBrowserViewModel: NSObject {
-    var urlInput: String = "https://www.youtube.com"
+    let bookmarkStore = UGEBookmarkStore.shared
+
+    var urlInput: String
     var currentURL: URL?
     var pageTitle: String = "使用者引導提取（UGE）"
     var isLoading: Bool = false
@@ -19,10 +21,17 @@ final class UGEBrowserViewModel: NSObject {
 
     var sniffedItems: [SniffedMedia] = []
     private var seenURLs: Set<String> = []
+    private let initialTargetURL: String?
+
+    var onOpenNewWindow: ((URL) -> Void)?
 
     let webView: WKWebView
 
-    override init() {
+    init(initialURL: String? = nil) {
+        let trimmedInitial = initialURL?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.initialTargetURL = (trimmedInitial?.isEmpty == false) ? trimmedInitial : nil
+        self.urlInput = self.initialTargetURL ?? UGEBookmarkStore.shared.defaultHomepageURL
+
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
 
@@ -38,8 +47,42 @@ final class UGEBrowserViewModel: NSObject {
 
         config.userContentController.add(self, name: UGEMediaSnifferScript.handlerName)
         self.webView.navigationDelegate = self
+        self.webView.uiDelegate = self
         self.webView.allowsBackForwardNavigationGestures = true
         applyUserAgent(reload: false)
+    }
+
+    var activeURLString: String {
+        webView.url?.absoluteString ?? currentURL?.absoluteString ?? urlInput
+    }
+
+    var isCurrentPageBookmarked: Bool {
+        bookmarkStore.isBookmarked(activeURLString)
+    }
+
+    var isCurrentPageDefaultHomepage: Bool {
+        bookmarkStore.isDefaultHomepage(activeURLString)
+    }
+
+    func navigate(to rawURL: String) {
+        urlInput = rawURL
+        navigateToInput()
+    }
+
+    func goHome() {
+        navigate(to: bookmarkStore.defaultHomepageURL)
+    }
+
+    func toggleCurrentPageBookmark() {
+        let urlStr = activeURLString
+        guard urlStr.hasPrefix("http://") || urlStr.hasPrefix("https://") else { return }
+        bookmarkStore.toggleBookmark(title: webView.title ?? pageTitle, urlString: urlStr)
+    }
+
+    func setCurrentPageAsDefaultHomepage() {
+        let urlStr = activeURLString
+        guard urlStr.hasPrefix("http://") || urlStr.hasPrefix("https://") else { return }
+        bookmarkStore.setDefaultHomepage(urlStr)
     }
 
     var effectiveUserAgent: String {
@@ -67,6 +110,7 @@ final class UGEBrowserViewModel: NSObject {
     func loadInitialIfNeeded() {
         let current = webView.url?.absoluteString ?? ""
         if current.isEmpty || current == "about:blank" {
+            urlInput = initialTargetURL ?? bookmarkStore.defaultHomepageURL
             navigateToInput()
         }
     }
@@ -207,6 +251,24 @@ extension UGEBrowserViewModel: WKNavigationDelegate {
             recordSniffedURL(url, source: "navigation", mime: navigationResponse.response.mimeType)
         }
         decisionHandler(.allow)
+    }
+}
+
+extension UGEBrowserViewModel: WKUIDelegate {
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        if let url = navigationAction.request.url {
+            if let onOpenNewWindow {
+                onOpenNewWindow(url)
+            } else {
+                webView.load(URLRequest(url: url))
+            }
+        }
+        return nil
     }
 }
 

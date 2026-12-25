@@ -11,9 +11,11 @@
 		17075FDE82D4C1621D3587C0 /* UGEMediaSnifferScript.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCA69496A892CDE5B8F4F709 /* UGEMediaSnifferScript.swift */; };
 		1DA7D0E9B5E5A2F5BEAA1789 /* DownloadManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5A699AC9C2111B219AFAC79 /* DownloadManager.swift */; };
 		2532CEAF24CCEA4260C7E803 /* HistoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 001A9F64003978CECCF2908A /* HistoryStore.swift */; };
+		2FA358DE5E75437A77978DFA /* SettingsBackupService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A34FFE2F9C3361B48B289201 /* SettingsBackupService.swift */; };
 		30F3D2196A3FF9F92D8A442D /* SniffedMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7D4CBDA7AE4F078BF65BCE8 /* SniffedMedia.swift */; };
 		31D98967DAE01F56EB4485EF /* MenuBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29D4367734D0BF47F59D9626 /* MenuBarView.swift */; };
 		333129DFFB95992F368F076A /* DownloadEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C1061199DBE0ECC29D6EFAE /* DownloadEngine.swift */; };
+		3D62A56DAD32CBC6676D1D30 /* UGEBookmarkStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E86C9DAAE6330EC1DECFBF20 /* UGEBookmarkStore.swift */; };
 		4202A8403D762E36C365E6B6 /* UGEBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1291856E3BC2DF844A6C6E21 /* UGEBrowserView.swift */; };
 		425194548B7864F36241AE21 /* DownloadRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0FDA385BA45FB4863BA3EB3 /* DownloadRowView.swift */; };
 		43AC4AB51737068FCB65F612 /* UGECookieExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5E689AFF9496F910119BBDA /* UGECookieExporter.swift */; };
@@ -50,10 +52,11 @@
 		86015E7451AFDE563A4E7F22 /* Downbie.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Downbie.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		8807F52EE7FA0E8766A1F68D /* manifest.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = manifest.json; sourceTree = "<group>"; };
 		9723D70B218344066DBE2AC2 /* UGEBrowserViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UGEBrowserViewModel.swift; sourceTree = "<group>"; };
-		98C4762C0D7B912AE3D57D97 /* .gitignore */ = {isa = PBXFileReference; path = .gitignore; sourceTree = "<group>"; };
+		98C4762C0D7B912AE3D57D97 /* .gitignore */ = {isa = PBXFileReference; lastKnownFileType = text; path = .gitignore; sourceTree = "<group>"; };
 		9928C24D0C19961025128C76 /* DownloadItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadItem.swift; sourceTree = "<group>"; };
 		998AAC3DFBCB83747CA3E324 /* icon-128.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "icon-128.png"; sourceTree = "<group>"; };
 		9C1061199DBE0ECC29D6EFAE /* DownloadEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadEngine.swift; sourceTree = "<group>"; };
+		A34FFE2F9C3361B48B289201 /* SettingsBackupService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsBackupService.swift; sourceTree = "<group>"; };
 		A6A62A4A7753F674353DF554 /* SearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchView.swift; sourceTree = "<group>"; };
 		C9F5D548958E7067A0B8728F /* DownbieApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownbieApp.swift; sourceTree = "<group>"; };
 		CC1F56860DB79E4C866783B0 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
@@ -61,6 +64,7 @@
 		DB8C917A67341927350E5859 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		E763EDA29725C0D1F738E199 /* ToolLocator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolLocator.swift; sourceTree = "<group>"; };
 		E7D4CBDA7AE4F078BF65BCE8 /* SniffedMedia.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SniffedMedia.swift; sourceTree = "<group>"; };
+		E86C9DAAE6330EC1DECFBF20 /* UGEBookmarkStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UGEBookmarkStore.swift; sourceTree = "<group>"; };
 		E8811AC9F27A1B20FE9BD7BD /* Downbie.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Downbie.entitlements; sourceTree = "<group>"; };
 		F0FDA385BA45FB4863BA3EB3 /* DownloadRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadRowView.swift; sourceTree = "<group>"; };
 		F10FBB53BC03FB5CB3FF405E /* icon-16.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "icon-16.png"; sourceTree = "<group>"; };
@@ -105,6 +109,7 @@
 			isa = PBXGroup;
 			children = (
 				E7D4CBDA7AE4F078BF65BCE8 /* SniffedMedia.swift */,
+				E86C9DAAE6330EC1DECFBF20 /* UGEBookmarkStore.swift */,
 				1291856E3BC2DF844A6C6E21 /* UGEBrowserView.swift */,
 				9723D70B218344066DBE2AC2 /* UGEBrowserViewModel.swift */,
 				F5E689AFF9496F910119BBDA /* UGECookieExporter.swift */,
@@ -168,6 +173,7 @@
 				9C1061199DBE0ECC29D6EFAE /* DownloadEngine.swift */,
 				F5A699AC9C2111B219AFAC79 /* DownloadManager.swift */,
 				828ED8DD7C9A81E486D58F4F /* LocalMCPServer.swift */,
+				A34FFE2F9C3361B48B289201 /* SettingsBackupService.swift */,
 				E763EDA29725C0D1F738E199 /* ToolLocator.swift */,
 				43199144E53270F76D5D9FBB /* VideoSearchService.swift */,
 			);
@@ -258,9 +264,11 @@
 				FA5A5006074D61FED1A03CCB /* LocalMCPServer.swift in Sources */,
 				31D98967DAE01F56EB4485EF /* MenuBarView.swift in Sources */,
 				7AFCB31BAA511706200EFA73 /* SearchView.swift in Sources */,
+				2FA358DE5E75437A77978DFA /* SettingsBackupService.swift in Sources */,
 				ADCD916CDFBEB50AD53EC5A4 /* SettingsView.swift in Sources */,
 				30F3D2196A3FF9F92D8A442D /* SniffedMedia.swift in Sources */,
 				A5980D5FA7FD3F8CAD625BFF /* ToolLocator.swift in Sources */,
+				3D62A56DAD32CBC6676D1D30 /* UGEBookmarkStore.swift in Sources */,
 				4202A8403D762E36C365E6B6 /* UGEBrowserView.swift in Sources */,
 				0657574DF807536419482B28 /* UGEBrowserViewModel.swift in Sources */,
 				43AC4AB51737068FCB65F612 /* UGECookieExporter.swift in Sources */,
@@ -403,6 +411,7 @@
 				CODE_SIGN_ENTITLEMENTS = Downbie/Downbie.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = 42G29B8J9B;
 				ENABLE_HARDENED_RUNTIME = NO;
 				INFOPLIST_FILE = Downbie/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -423,6 +432,7 @@
 				CODE_SIGN_ENTITLEMENTS = Downbie/Downbie.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = 42G29B8J9B;
 				ENABLE_HARDENED_RUNTIME = NO;
 				INFOPLIST_FILE = Downbie/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (

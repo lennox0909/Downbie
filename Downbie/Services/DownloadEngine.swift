@@ -7,6 +7,8 @@ struct VideoMetadata: Sendable {
     let duration: Double?
     let thumbnailURL: URL?
     let extractor: String?
+    let webpageURL: URL?
+    let mediaURL: URL?
 }
 
 enum DownloadEvent: Sendable {
@@ -79,7 +81,9 @@ actor DownloadEngine {
                 uploader: metadata.uploader,
                 duration: metadata.duration,
                 thumbnailURL: metadata.thumbnailURL,
-                extractor: metadata.extractor
+                extractor: metadata.extractor,
+                webpageURL: metadata.webpageURL,
+                mediaURL: metadata.mediaURL
             )
             onEvent(.metadataLoaded(effectiveMetadata))
         } else if let resolvedTitle {
@@ -88,7 +92,9 @@ actor DownloadEngine {
                 uploader: nil,
                 duration: nil,
                 thumbnailURL: nil,
-                extractor: nil
+                extractor: nil,
+                webpageURL: nil,
+                mediaURL: nil
             )))
         }
 
@@ -346,13 +352,17 @@ actor DownloadEngine {
         let duration = json["duration"] as? Double
         let thumbnail = (json["thumbnail"] as? String).flatMap(URL.init(string:))
         let extractor = (json["extractor_key"] as? String) ?? (json["extractor"] as? String)
+        let webpageURL = (json["webpage_url"] as? String).flatMap(URL.init(string:))
+        let directMediaURL = ((json["manifest_url"] as? String) ?? (json["url"] as? String)).flatMap(URL.init(string:))
 
         return VideoMetadata(
             title: title,
             uploader: uploader,
             duration: duration,
             thumbnailURL: thumbnail,
-            extractor: extractor
+            extractor: extractor,
+            webpageURL: webpageURL,
+            mediaURL: directMediaURL
         )
     }
 

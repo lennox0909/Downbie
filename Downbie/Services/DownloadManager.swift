@@ -286,6 +286,12 @@ final class DownloadManager {
                             item.durationSeconds = metadata.duration
                             item.thumbnailURL = metadata.thumbnailURL
                             item.extractorName = metadata.extractor
+                            if item.options.refererURL == nil, let webpageURL = metadata.webpageURL {
+                                item.pageURL = webpageURL
+                            }
+                            if let mediaURL = metadata.mediaURL {
+                                item.mediaURL = mediaURL
+                            }
                             self.saveQueue()
                         case .progress(let fraction, let speed, let eta):
                             item.progress = fraction

@@ -16,13 +16,17 @@
   - 支援自動下載多語系字幕（獨立 `.srt` 或內嵌軟字幕）。
   - 支援 **智慧無損封裝 MP4（Remux）** 與 **Apple Silicon VideoToolbox 硬體加速轉碼（H.264 + AAC）**。
 - **使用者引導提取（UGE 內建瀏覽器，`⌘B`）**：
-  - 內建原生 `WKWebView` 瀏覽器，可登入私人或付費課程網站。
+  - 內建原生 `WKWebView` 瀏覽器，支援**多視窗獨立瀏覽**（工具列新視窗按鈕、或網頁中右鍵「Open Link in New Window」／`target="_blank"` 直接開出新 UGE 視窗），且啟動 App 時不自動彈出。
+  - 內建**書籤列與預設載入首頁**管理，可一鍵加入書籤、指定預設開啟網頁與右鍵新視窗開啟。
   - 即時嗅探背景網路封包與 DOM 中的 **HLS (`.m3u8`)、DASH (`.mpd`)、MP4、音訊、字幕與嵌入式影音 `<iframe>`**（YouTube / Vimeo / Bilibili 等）。
   - 支援切換 **macOS Safari / iOS Safari（優先 HLS）/ 自訂 User-Agent**，並自動匯出登入 Cookie 與 `Referer` 進行下載。
   - 自動擷取影片或網頁標題作為下載檔名，並支援「全部下載」。
-- **佇列持久化與斷點續傳**：
+- **佇列持久化、斷點續傳與來源追蹤**：
   - 自動將下載佇列與歷史紀錄保存於 `~/Library/Application Support/Downbie/`。
   - 結束 App 時安全終止 `yt-dlp` / `ffmpeg` 子程序樹並保留 `.part` 暫存檔，重新開啟時自動接續下載（`--continue`）。
+  - 下載佇列與歷史紀錄皆會同時保存並顯示**來源網頁 URL** 與**實際媒體 URL**，支援右鍵一鍵複製或以預設瀏覽器／UGE 重新開啟來源網頁。
+- **個人設定匯出與還原（JSON 備份）**：
+  - 可於「設定 → 一般」一鍵將所有偏好設定、UGE 書籤、預設首頁與下載歷史匯出成 `.json` 檔案，並隨時匯入還原至其他 Mac。
 - **內建影片搜尋與歷史紀錄**：
   - 直接在 App 內搜尋 YouTube / Bilibili 影片並一鍵下載。
   - 歷史紀錄支援篩選、開啟檔案、在 Finder 中顯示與防重複下載提示。
@@ -79,10 +83,12 @@ Downbie/
 │   │   ├── DownloadEngine.swift # yt-dlp / ffmpeg / VideoToolbox / 後製腳本引擎
 │   │   ├── DownloadManager.swift# 併發佇列、斷點續傳與剪貼簿解析
 │   │   ├── VideoSearchService.swift # YouTube / Bilibili 搜尋與網址檢測
+│   │   ├── SettingsBackupService.swift # 個人設定、書籤與歷史 JSON 匯出／匯入
 │   │   └── LocalMCPServer.swift # 本地端 HTTP JSON-RPC 2.0 MCP 伺服器
 │   ├── UGE/
-│   │   ├── UGEBrowserView.swift # 內建瀏覽器與媒體嗅探側邊欄
+│   │   ├── UGEBrowserView.swift # 內建瀏覽器、書籤列與媒體嗅探側邊欄
 │   │   ├── UGEBrowserViewModel.swift
+│   │   ├── UGEBookmarkStore.swift      # 書籤與預設首頁持久化管理
 │   │   ├── UGEMediaSnifferScript.swift # fetch / XHR / DOM / iframe 嗅探腳本
 │   │   ├── UGECookieExporter.swift     # Netscape Cookie 匯出器
 │   │   └── SniffedMedia.swift

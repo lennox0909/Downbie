@@ -19,12 +19,22 @@ struct UGEWebViewRepresentable: NSViewRepresentable {
 
 struct UGEBrowserView: View {
     @Bindable var manager: DownloadManager
-    @State private var viewModel = UGEBrowserViewModel()
+    @Environment(\.openWindow) private var openWindow
+    @State private var viewModel: UGEBrowserViewModel
     @State private var showSnifferSidebar = true
+
+    init(manager: DownloadManager, initialURL: String? = nil) {
+        self.manager = manager
+        self._viewModel = State(initialValue: UGEBrowserViewModel(initialURL: initialURL))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             browserToolbar
+            if !viewModel.bookmarkStore.bookmarks.isEmpty {
+                Divider()
+                bookmarksBar
+            }
             Divider()
 
             HSplitView {
@@ -40,6 +50,9 @@ struct UGEBrowserView: View {
         .frame(minWidth: 880, minHeight: 580)
         .navigationTitle(viewModel.pageTitle)
         .onAppear {
+            viewModel.onOpenNewWindow = { url in
+                openWindow(id: "uge-browser", value: UGEWindowRequest(initialURL: url.absoluteString))
+            }
             viewModel.loadInitialIfNeeded()
         }
         .onDisappear {
@@ -76,6 +89,11 @@ struct UGEBrowserView: View {
                 } label: {
                     Image(systemName: viewModel.isLoading ? "xmark" : "arrow.clockwise")
                 }
+
+                Button { viewModel.goHome() } label: {
+                    Image(systemName: "house")
+                }
+                .help("前往預設載入網頁（\(viewModel.bookmarkStore.defaultHomepageURL)）")
             }
             .buttonStyle(.borderless)
 
@@ -84,6 +102,52 @@ struct UGEBrowserView: View {
                 .onSubmit {
                     viewModel.navigateToInput()
                 }
+
+            Button {
+                viewModel.toggleCurrentPageBookmark()
+            } label: {
+                Image(systemName: viewModel.isCurrentPageBookmarked ? "star.fill" : "star")
+                    .foregroundStyle(viewModel.isCurrentPageBookmarked ? Color.yellow : Color.secondary)
+            }
+            .buttonStyle(.borderless)
+            .help(viewModel.isCurrentPageBookmarked ? "從書籤移除目前網頁" : "將目前網頁加入書籤")
+
+            Menu {
+                Button {
+                    viewModel.setCurrentPageAsDefaultHomepage()
+                } label: {
+                    Label(
+                        viewModel.isCurrentPageDefaultHomepage ? "目前網頁已是預設首頁" : "設目前網頁為預設載入網頁",
+                        systemImage: viewModel.isCurrentPageDefaultHomepage ? "checkmark.circle.fill" : "house.fill"
+                    )
+                }
+
+                Divider()
+
+                if viewModel.bookmarkStore.bookmarks.isEmpty {
+                    Text("尚無書籤")
+                } else {
+                    ForEach(viewModel.bookmarkStore.bookmarks) { bookmark in
+                        Menu(bookmark.displayTitle) {
+                            Button("開啟網頁") {
+                                viewModel.navigate(to: bookmark.urlString)
+                            }
+                            Button("設為預設載入網頁") {
+                                viewModel.bookmarkStore.setDefaultHomepage(bookmark.urlString)
+                            }
+                            Divider()
+                            Button("刪除書籤", role: .destructive) {
+                                viewModel.bookmarkStore.remove(bookmark)
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "book")
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("書籤與預設首頁管理")
 
             Picker("UA", selection: $viewModel.userAgentMode) {
                 ForEach(UGEUserAgentMode.allCases) { mode in
@@ -109,9 +173,64 @@ struct UGEBrowserView: View {
             }
             .buttonStyle(.bordered)
             .help("顯示／隱藏媒體嗅探側邊欄")
+
+            Button {
+                openWindow(id: "uge-browser", value: UGEWindowRequest())
+            } label: {
+                Image(systemName: "plus.square.on.square")
+            }
+            .buttonStyle(.bordered)
+            .help("另外開啟新的 UGE 瀏覽器視窗 (⌘B)")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    private var bookmarksBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(viewModel.bookmarkStore.bookmarks) { bookmark in
+                    let isHome = viewModel.bookmarkStore.isDefaultHomepage(bookmark.urlString)
+                    Button {
+                        viewModel.navigate(to: bookmark.urlString)
+                    } label: {
+                        HStack(spacing: 4) {
+                            if isHome {
+                                Image(systemName: "house.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tint)
+                            }
+                            Text(bookmark.displayTitle)
+                                .font(.caption)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(.quaternary.opacity(0.7), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(isHome ? "\(bookmark.urlString)（預設首頁）" : bookmark.urlString)
+                    .contextMenu {
+                        Button("開啟網頁") {
+                            viewModel.navigate(to: bookmark.urlString)
+                        }
+                        Button("在新 UGE 視窗開啟") {
+                            openWindow(id: "uge-browser", value: UGEWindowRequest(initialURL: bookmark.urlString))
+                        }
+                        Button("設為預設載入網頁") {
+                            viewModel.bookmarkStore.setDefaultHomepage(bookmark.urlString)
+                        }
+                        Divider()
+                        Button("刪除書籤", role: .destructive) {
+                            viewModel.bookmarkStore.remove(bookmark)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+        }
         .background(.bar)
     }
 

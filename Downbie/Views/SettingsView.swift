@@ -1,10 +1,14 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @Bindable var manager: DownloadManager
     @Bindable var settings: AppSettings
     @Bindable var mcpServer = LocalMCPServer.shared
+
+    @State private var backupMessage: String?
+    @State private var backupIsError = false
 
     var body: some View {
         TabView {
@@ -51,6 +55,32 @@ struct SettingsView: View {
                 )
                 Toggle("在頂部選單列顯示 Downbie", isOn: $settings.showInMenuBar)
                 Toggle("下載完成時顯示系統通知", isOn: $settings.notifyOnComplete)
+            }
+
+            Section("個人設定備份與還原") {
+                HStack(spacing: 10) {
+                    Button {
+                        exportSettingsBackup()
+                    } label: {
+                        Label("匯出個人設定…", systemImage: "square.and.arrow.up")
+                    }
+
+                    Button {
+                        importSettingsBackup()
+                    } label: {
+                        Label("匯入個人設定…", systemImage: "square.and.arrow.down")
+                    }
+                }
+
+                Text("會一併保存所有偏好設定、UGE 書籤、預設首頁與下載歷史紀錄為 JSON 檔。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                if let backupMessage {
+                    Text(backupMessage)
+                        .font(.caption)
+                        .foregroundStyle(backupIsError ? .red : .green)
+                }
             }
         }
         .formStyle(.grouped)
@@ -269,6 +299,43 @@ struct SettingsView: View {
 
         if panel.runModal() == .OK, let selected = panel.url {
             settings.postprocessScriptPath = selected.path
+        }
+    }
+
+    private func exportSettingsBackup() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = "Downbie-Settings.json"
+        panel.title = "匯出 Downbie 個人設定"
+
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        do {
+            try SettingsBackupService.exportBackup(to: destination)
+            backupIsError = false
+            backupMessage = "已儲存設定檔至 \(destination.lastPathComponent)"
+        } catch {
+            backupIsError = true
+            backupMessage = "匯出失敗：\(error.localizedDescription)"
+        }
+    }
+
+    private func importSettingsBackup() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.title = "匯入 Downbie 個人設定"
+
+        guard panel.runModal() == .OK, let source = panel.url else { return }
+        do {
+            let summary = try SettingsBackupService.importBackup(from: source)
+            backupIsError = false
+            backupMessage = summary
+        } catch {
+            backupIsError = true
+            backupMessage = "匯入失敗：\(error.localizedDescription)"
         }
     }
 }

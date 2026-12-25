@@ -4,6 +4,8 @@ import Observation
 struct HistoryRecord: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     let sourceURL: URL
+    let pageURL: URL?
+    let mediaURL: URL?
     let title: String
     let uploader: String?
     let hostLabel: String
@@ -16,6 +18,8 @@ struct HistoryRecord: Identifiable, Codable, Equatable, Sendable {
     init(
         id: UUID = UUID(),
         sourceURL: URL,
+        pageURL: URL? = nil,
+        mediaURL: URL? = nil,
         title: String,
         uploader: String?,
         hostLabel: String,
@@ -27,6 +31,8 @@ struct HistoryRecord: Identifiable, Codable, Equatable, Sendable {
     ) {
         self.id = id
         self.sourceURL = sourceURL
+        self.pageURL = pageURL
+        self.mediaURL = mediaURL
         self.title = title
         self.uploader = uploader
         self.hostLabel = hostLabel
@@ -35,6 +41,14 @@ struct HistoryRecord: Identifiable, Codable, Equatable, Sendable {
         self.outputFilePath = outputFilePath
         self.qualityLabel = qualityLabel
         self.completedAt = completedAt
+    }
+
+    var effectivePageURL: URL {
+        pageURL ?? sourceURL
+    }
+
+    var effectiveMediaURL: URL {
+        mediaURL ?? sourceURL
     }
 
     var outputFileURL: URL? {
@@ -82,6 +96,8 @@ final class HistoryStore {
     func recordCompletion(of item: DownloadItem) {
         let record = HistoryRecord(
             sourceURL: item.sourceURL,
+            pageURL: item.pageURL ?? item.options.refererURL ?? item.sourceURL,
+            mediaURL: item.mediaURL ?? item.sourceURL,
             title: item.title,
             uploader: item.uploader,
             hostLabel: item.hostLabel,
@@ -111,6 +127,28 @@ final class HistoryStore {
 
     func clearAll() {
         records.removeAll()
+        save()
+    }
+
+    func mergeRecords(_ incoming: [HistoryRecord]) {
+        var existingByURL = Dictionary(
+            records.map { ($0.sourceURL.absoluteString, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        for rec in incoming {
+            let key = rec.sourceURL.absoluteString
+            if let current = existingByURL[key] {
+                if rec.completedAt > current.completedAt {
+                    existingByURL[key] = rec
+                }
+            } else {
+                existingByURL[key] = rec
+            }
+        }
+        records = existingByURL.values
+            .sorted { $0.completedAt > $1.completedAt }
+            .prefix(500)
+            .map { $0 }
         save()
     }
 
