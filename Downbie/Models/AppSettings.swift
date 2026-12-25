@@ -1,0 +1,146 @@
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+final class AppSettings {
+    static let shared = AppSettings()
+
+    private let defaults = UserDefaults.standard
+
+    var outputDirectoryPath: String {
+        didSet { defaults.set(outputDirectoryPath, forKey: Keys.outputDirectoryPath) }
+    }
+
+    var customYtDlpPath: String {
+        didSet { defaults.set(customYtDlpPath, forKey: Keys.customYtDlpPath) }
+    }
+
+    var customFFmpegPath: String {
+        didSet { defaults.set(customFFmpegPath, forKey: Keys.customFFmpegPath) }
+    }
+
+    var maxConcurrentDownloads: Int {
+        didSet { defaults.set(maxConcurrentDownloads, forKey: Keys.maxConcurrentDownloads) }
+    }
+
+    var defaultQuality: QualityPreset {
+        didSet { defaults.set(defaultQuality.rawValue, forKey: Keys.defaultQuality) }
+    }
+
+    var defaultAudioFormat: AudioFormat {
+        didSet { defaults.set(defaultAudioFormat.rawValue, forKey: Keys.defaultAudioFormat) }
+    }
+
+    var defaultSubtitleMode: SubtitleMode {
+        didSet { defaults.set(defaultSubtitleMode.rawValue, forKey: Keys.defaultSubtitleMode) }
+    }
+
+    var subtitleLanguages: String {
+        didSet { defaults.set(subtitleLanguages, forKey: Keys.subtitleLanguages) }
+    }
+
+    var defaultPostprocess: PostprocessMode {
+        didSet { defaults.set(defaultPostprocess.rawValue, forKey: Keys.defaultPostprocess) }
+    }
+
+    var showInMenuBar: Bool {
+        didSet { defaults.set(showInMenuBar, forKey: Keys.showInMenuBar) }
+    }
+
+    var enablePostprocessScript: Bool {
+        didSet { defaults.set(enablePostprocessScript, forKey: Keys.enablePostprocessScript) }
+    }
+
+    var postprocessScriptPath: String {
+        didSet { defaults.set(postprocessScriptPath, forKey: Keys.postprocessScriptPath) }
+    }
+
+    var enableMCPServer: Bool {
+        didSet { defaults.set(enableMCPServer, forKey: Keys.enableMCPServer) }
+    }
+
+    var mcpPort: Int {
+        didSet { defaults.set(mcpPort, forKey: Keys.mcpPort) }
+    }
+
+    var outputDirectoryURL: URL {
+        URL(fileURLWithPath: (outputDirectoryPath as NSString).expandingTildeInPath, isDirectory: true)
+    }
+
+    func makeCurrentOptions() -> DownloadOptions {
+        let trimmedScript = postprocessScriptPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let activeScript = (enablePostprocessScript && !trimmedScript.isEmpty)
+            ? (trimmedScript as NSString).expandingTildeInPath
+            : nil
+
+        return DownloadOptions(
+            quality: defaultQuality,
+            audioFormat: defaultAudioFormat,
+            subtitleMode: defaultSubtitleMode,
+            subtitleLanguages: subtitleLanguages,
+            postprocess: defaultPostprocess,
+            outputDirectory: outputDirectoryURL,
+            postprocessScriptPath: activeScript
+        )
+    }
+
+    private enum Keys {
+        static let outputDirectoryPath = "downbie.outputDirectoryPath"
+        static let customYtDlpPath = "downbie.customYtDlpPath"
+        static let customFFmpegPath = "downbie.customFFmpegPath"
+        static let maxConcurrentDownloads = "downbie.maxConcurrentDownloads"
+        static let defaultQuality = "downbie.defaultQuality"
+        static let defaultAudioFormat = "downbie.defaultAudioFormat"
+        static let defaultSubtitleMode = "downbie.defaultSubtitleMode"
+        static let subtitleLanguages = "downbie.subtitleLanguages"
+        static let defaultPostprocess = "downbie.defaultPostprocess"
+        static let showInMenuBar = "downbie.showInMenuBar"
+        static let enablePostprocessScript = "downbie.enablePostprocessScript"
+        static let postprocessScriptPath = "downbie.postprocessScriptPath"
+        static let enableMCPServer = "downbie.enableMCPServer"
+        static let mcpPort = "downbie.mcpPort"
+    }
+
+    private init() {
+        let defaultDownloads = FileManager.default
+            .urls(for: .downloadsDirectory, in: .userDomainMask)
+            .first?
+            .appendingPathComponent("Downbie", isDirectory: true)
+            .path ?? "~/Downloads/Downbie"
+
+        self.outputDirectoryPath = defaults.string(forKey: Keys.outputDirectoryPath) ?? defaultDownloads
+        self.customYtDlpPath = defaults.string(forKey: Keys.customYtDlpPath) ?? ""
+        self.customFFmpegPath = defaults.string(forKey: Keys.customFFmpegPath) ?? ""
+
+        let savedConcurrency = defaults.integer(forKey: Keys.maxConcurrentDownloads)
+        self.maxConcurrentDownloads = savedConcurrency > 0 ? savedConcurrency : 3
+
+        self.defaultQuality = defaults.string(forKey: Keys.defaultQuality)
+            .flatMap(QualityPreset.init(rawValue:)) ?? .best
+
+        self.defaultAudioFormat = defaults.string(forKey: Keys.defaultAudioFormat)
+            .flatMap(AudioFormat.init(rawValue:)) ?? .mp3
+
+        self.defaultSubtitleMode = defaults.string(forKey: Keys.defaultSubtitleMode)
+            .flatMap(SubtitleMode.init(rawValue:)) ?? .none
+
+        self.subtitleLanguages = defaults.string(forKey: Keys.subtitleLanguages) ?? "zh-Hant,zh-TW,zh,en"
+
+        self.defaultPostprocess = defaults.string(forKey: Keys.defaultPostprocess)
+            .flatMap(PostprocessMode.init(rawValue:)) ?? .remuxMP4
+
+        if defaults.object(forKey: Keys.showInMenuBar) == nil {
+            self.showInMenuBar = true
+        } else {
+            self.showInMenuBar = defaults.bool(forKey: Keys.showInMenuBar)
+        }
+
+        self.enablePostprocessScript = defaults.bool(forKey: Keys.enablePostprocessScript)
+        self.postprocessScriptPath = defaults.string(forKey: Keys.postprocessScriptPath) ?? ""
+
+        self.enableMCPServer = defaults.bool(forKey: Keys.enableMCPServer)
+        let savedPort = defaults.integer(forKey: Keys.mcpPort)
+        self.mcpPort = (1024...65535).contains(savedPort) ? savedPort : 41920
+    }
+}

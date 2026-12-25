@@ -1,0 +1,103 @@
+# Downbie
+
+一款專為 macOS 打造的原生 SwiftUI 影音下載工具，結合 `yt-dlp`、`ffmpeg`（含 Apple Silicon VideoToolbox 硬體加速）、內建 WebKit 媒體嗅探瀏覽器（UGE）與本地端 MCP Server，提供極簡流暢的影音下載與後製體驗。
+
+## 主要功能
+
+- **支援 1,000+ 影音平台**：整合 `yt-dlp`，支援 YouTube、Bilibili、Vimeo、X (Twitter)、TikTok、Instagram、Twitch 等主流與小眾網站。
+- **極簡操作體驗**：
+  - 支援直接拖放網址至主視窗或 Dock 圖示。
+  - 支援 `⌘V` / `⇧⌘V` 快速貼上剪貼簿網址、`⌘N` 批次輸入多筆網址與覆寫選項。
+  - 支援頂部**選單列模式（MenuBarExtra）**，隨時快速貼上與檢視進度。
+  - 支援自訂 URL Scheme：`downbie://download?url=<encoded_url>`。
+- **高畫質、字幕與現代編碼**：
+  - 最高支援 **4K / 原始最高畫質**、1080p、720p，以及 **純音訊提取（MP3 / M4A / FLAC）**。
+  - 支援自動下載多語系字幕（獨立 `.srt` 或內嵌軟字幕）。
+  - 支援 **智慧無損封裝 MP4（Remux）** 與 **Apple Silicon VideoToolbox 硬體加速轉碼（H.264 + AAC）**。
+- **使用者引導提取（UGE 內建瀏覽器，`⌘B`）**：
+  - 內建原生 `WKWebView` 瀏覽器，可登入私人或付費課程網站。
+  - 即時嗅探背景網路封包與 DOM 中的 **HLS (`.m3u8`)、DASH (`.mpd`)、MP4、音訊、字幕與嵌入式影音 `<iframe>`**（YouTube / Vimeo / Bilibili 等）。
+  - 支援切換 **macOS Safari / iOS Safari（優先 HLS）/ 自訂 User-Agent**，並自動匯出登入 Cookie 與 `Referer` 進行下載。
+  - 自動擷取影片或網頁標題作為下載檔名，並支援「全部下載」。
+- **佇列持久化與斷點續傳**：
+  - 自動將下載佇列與歷史紀錄保存於 `~/Library/Application Support/Downbie/`。
+  - 結束 App 時安全終止 `yt-dlp` / `ffmpeg` 子程序樹並保留 `.part` 暫存檔，重新開啟時自動接續下載（`--continue`）。
+- **內建影片搜尋與歷史紀錄**：
+  - 直接在 App 內搜尋 YouTube / Bilibili 影片並一鍵下載。
+  - 歷史紀錄支援篩選、開啟檔案、在 Finder 中顯示與防重複下載提示。
+- **自動化後製腳本（Shell Script）**：
+  - 下載完成後可自動觸發自訂 `.sh` / `.zsh` 腳本（傳入 `DOWNBIE_FILE`、`DOWNBIE_URL`、`DOWNBIE_DIR` 環境變數）。
+  - 支援於 `stdout` 輸出 `Downbie_progress(0.75, "處理中...")` 即時回報進度至原生進度條。
+- **本地端 MCP 伺服器（Agent Access）**：
+  - 內建基於 `Network.framework` 的本機 JSON-RPC 2.0 MCP Server（預設關閉，僅監聽 `127.0.0.1`）。
+  - 開放 `downbie_check_url`、`downbie_add_download`、`downbie_list_downloads`、`downbie_list_history` 四項工具供 Claude 等 AI 代理呼叫。
+
+## 環境需求
+
+- macOS 15.0 或更新版本
+- Xcode 16.0+（Swift 6）
+- [Homebrew](https://brew.sh/) 安裝核心工具：
+
+```bash
+brew install yt-dlp ffmpeg xcodegen
+```
+
+## 建置與執行
+
+```bash
+git clone https://github.com/lennox0909/Downbie.git
+cd Downbie
+xcodegen generate
+open Downbie.xcodeproj
+```
+
+開啟 Xcode 後直接按下 **`⌘R`** 即可編譯並啟動 Downbie。
+
+## 專案結構
+
+```text
+Downbie/
+├── project.yml                  # XcodeGen 專案設定
+├── Downbie/
+│   ├── DownbieApp.swift         # App 進入點、MenuBarExtra、UGE 視窗與生命週期
+│   ├── Models/
+│   │   ├── AppSettings.swift    # 使用者偏好設定
+│   │   ├── DownloadItem.swift   # 下載任務狀態與持久化快照
+│   │   ├── DownloadOptions.swift# 畫質、音訊、字幕與後製選項
+│   │   └── HistoryStore.swift   # 歷史紀錄儲存與防重複檢查
+│   ├── Services/
+│   │   ├── ToolLocator.swift    # 自動偵測 yt-dlp / ffmpeg 路徑與版本
+│   │   ├── DownloadEngine.swift # yt-dlp / ffmpeg / VideoToolbox / 後製腳本引擎
+│   │   ├── DownloadManager.swift# 併發佇列、斷點續傳與剪貼簿解析
+│   │   ├── VideoSearchService.swift # YouTube / Bilibili 搜尋與網址檢測
+│   │   └── LocalMCPServer.swift # 本地端 HTTP JSON-RPC 2.0 MCP 伺服器
+│   ├── UGE/
+│   │   ├── UGEBrowserView.swift # 內建瀏覽器與媒體嗅探側邊欄
+│   │   ├── UGEBrowserViewModel.swift
+│   │   ├── UGEMediaSnifferScript.swift # fetch / XHR / DOM / iframe 嗅探腳本
+│   │   ├── UGECookieExporter.swift     # Netscape Cookie 匯出器
+│   │   └── SniffedMedia.swift
+│   └── Views/
+│       ├── ContentView.swift    # 主視窗（下載佇列 / 內建搜尋 / 歷史紀錄）
+│       ├── DownloadRowView.swift
+│       ├── AddDownloadSheet.swift
+│       ├── SearchView.swift
+│       ├── HistoryView.swift
+│       ├── MenuBarView.swift
+│       └── SettingsView.swift
+└── README.md
+```
+
+## 本地端 MCP Server 設定範例
+
+於 Downbie「設定 → AI 代理 (MCP)」啟用伺服器後（預設連接埠 `41920`），可在支援 HTTP MCP 的用戶端加入：
+
+```json
+{
+  "mcpServers": {
+    "downbie": {
+      "url": "http://127.0.0.1:41920/mcp"
+    }
+  }
+}
+```

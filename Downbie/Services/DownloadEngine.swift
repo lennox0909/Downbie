@@ -1,0 +1,791 @@
+import Darwin
+import Foundation
+
+struct VideoMetadata: Sendable {
+    let title: String?
+    let uploader: String?
+    let duration: Double?
+    let thumbnailURL: URL?
+    let extractor: String?
+}
+
+enum DownloadEvent: Sendable {
+    case stageChanged(DownloadStatus)
+    case metadataLoaded(VideoMetadata)
+    case progress(fraction: Double, speed: String, eta: String)
+    case detail(String)
+    case outputFile(URL)
+}
+
+enum DownloadEngineError: LocalizedError, Sendable {
+    case missingYtDlp
+    case processFailed(Int32, String)
+    case cancelled
+
+    var errorDescription: String? {
+        switch self {
+        case .missingYtDlp:
+            return "找不到 yt-dlp，請先執行 brew install yt-dlp 或在設定中指定路徑。"
+        case .processFailed(let code, let message):
+            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                return "下載程序結束異常（代碼 \(code)）"
+            }
+            return trimmed
+        case .cancelled:
+            return "已取消"
+        }
+    }
+}
+
+actor DownloadEngine {
+    private let processRegistry = ProcessRegistry()
+    private var cancelledIDs: Set<UUID> = []
+
+    func cancel(id: UUID) {
+        cancelledIDs.insert(id)
+        processRegistry.terminate(id: id)
+    }
+
+    nonisolated func terminateAllSync() {
+        processRegistry.terminateAll()
+    }
+
+    func executeDownload(
+        id: UUID,
+        url: URL,
+        options: DownloadOptions,
+        ytDlpPath: String,
+        ffmpegPath: String?,
+        onEvent: @escaping @Sendable (DownloadEvent) -> Void
+    ) async throws -> URL? {
+        cancelledIDs.remove(id)
+
+        try FileManager.default.createDirectory(
+            at: options.outputDirectory,
+            withIntermediateDirectories: true
+        )
+
+        // 1. Fetch metadata quickly for title / thumbnail / duration
+        onEvent(.stageChanged(.fetchingMetadata))
+        let metadata = await fetchMetadata(id: id, url: url, options: options, ytDlpPath: ytDlpPath)
+        let resolvedTitle = Self.resolvePreferredTitle(
+            metadataTitle: metadata?.title,
+            suggestedTitle: options.suggestedTitle
+        )
+        if let metadata {
+            let effectiveMetadata = VideoMetadata(
+                title: resolvedTitle ?? metadata.title,
+                uploader: metadata.uploader,
+                duration: metadata.duration,
+                thumbnailURL: metadata.thumbnailURL,
+                extractor: metadata.extractor
+            )
+            onEvent(.metadataLoaded(effectiveMetadata))
+        } else if let resolvedTitle {
+            onEvent(.metadataLoaded(VideoMetadata(
+                title: resolvedTitle,
+                uploader: nil,
+                duration: nil,
+                thumbnailURL: nil,
+                extractor: nil
+            )))
+        }
+
+        if cancelledIDs.contains(id) {
+            throw DownloadEngineError.cancelled
+        }
+
+        // 2. Run yt-dlp download
+        onEvent(.stageChanged(.downloading))
+        let args = buildYtDlpArguments(
+            url: url,
+            options: options,
+            ffmpegPath: ffmpegPath,
+            preferredFilenameTitle: resolvedTitle
+        )
+        let capturedFileURL = LockedBox<URL?>(nil)
+
+        let result = try await runProcessStreaming(
+            id: id,
+            executable: ytDlpPath,
+            arguments: args
+        ) { line in
+            if line.hasPrefix("DOWNBIE|") {
+                let parts = line.components(separatedBy: "|")
+                if parts.count >= 5 {
+                    let percentString = parts[1]
+                        .replacingOccurrences(of: "%", with: "")
+                        .trimmingCharacters(in: .whitespaces)
+                    let speed = parts[2].trimmingCharacters(in: .whitespaces)
+                    let eta = parts[3].trimmingCharacters(in: .whitespaces)
+                    let status = parts[4].trimmingCharacters(in: .whitespaces)
+
+                    var resolvedFraction: Double? = nil
+                    if let pct = Double(percentString) {
+                        resolvedFraction = min(max(pct / 100.0, 0), 1)
+                    } else if parts.count >= 7,
+                              let fragIdx = Double(parts[5].trimmingCharacters(in: .whitespaces)),
+                              let fragCount = Double(parts[6].trimmingCharacters(in: .whitespaces)),
+                              fragCount > 0 {
+                        resolvedFraction = min(max(fragIdx / fragCount, 0), 1)
+                    }
+
+                    if status == "downloading" {
+                        onEvent(.stageChanged(.downloading))
+                    } else if status == "finished" {
+                        onEvent(.progress(fraction: 1.0, speed: "", eta: ""))
+                        onEvent(.stageChanged(.postprocessing))
+                    }
+
+                    if let fraction = resolvedFraction {
+                        let cleanSpeed = (speed == "Unknown B/s" || speed == "NA" || speed == "N/A") ? "" : speed
+                        let cleanEta = (eta == "Unknown" || eta == "NA" || eta == "N/A") ? "" : eta
+                        onEvent(.progress(fraction: fraction, speed: cleanSpeed, eta: cleanEta))
+                    }
+                }
+            } else if line.hasPrefix("DOWNBIE_FILE|") {
+                let path = String(line.dropFirst("DOWNBIE_FILE|".count))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !path.isEmpty {
+                    let fileURL = URL(fileURLWithPath: path)
+                    capturedFileURL.set(fileURL)
+                    onEvent(.outputFile(fileURL))
+                }
+            } else if line.contains("[Merger]") || line.contains("[VideoRemuxer]") || line.contains("[ExtractAudio]") || line.contains("[EmbedSubtitle]") {
+                onEvent(.stageChanged(.postprocessing))
+                onEvent(.detail(line))
+            }
+        }
+
+        if cancelledIDs.contains(id) {
+            throw DownloadEngineError.cancelled
+        }
+
+        if result.exitCode != 0 {
+            throw DownloadEngineError.processFailed(result.exitCode, result.lastErrorLine)
+        }
+
+        // 3. Optional Apple Silicon VideoToolbox H.264 MP4 transcoding
+        var finalFileURL = capturedFileURL.get()
+        if options.quality != .audioOnly,
+           options.postprocess == .videoToolboxMP4,
+           let ffmpegPath,
+           let inputURL = finalFileURL,
+           FileManager.default.fileExists(atPath: inputURL.path) {
+            onEvent(.stageChanged(.postprocessing))
+            onEvent(.detail("正在使用 VideoToolbox 硬體加速轉檔為相容 MP4…"))
+
+            let transcodedURL = try await transcodeWithVideoToolbox(
+                id: id,
+                inputURL: inputURL,
+                ffmpegPath: ffmpegPath
+            )
+            finalFileURL = transcodedURL
+            onEvent(.outputFile(transcodedURL))
+        }
+
+        // 4. Optional custom postprocessing shell script with Downbie_progress protocol
+        if let scriptPath = options.postprocessScriptPath,
+           !scriptPath.isEmpty,
+           let outputFile = finalFileURL,
+           FileManager.default.fileExists(atPath: outputFile.path) {
+            onEvent(.stageChanged(.postprocessing))
+            onEvent(.detail("執行自訂後製腳本…"))
+
+            try await runCustomPostprocessScript(
+                id: id,
+                scriptPath: scriptPath,
+                outputFile: outputFile,
+                sourceURL: url,
+                onEvent: onEvent
+            )
+        }
+
+        return finalFileURL
+    }
+
+    private func buildYtDlpArguments(
+        url: URL,
+        options: DownloadOptions,
+        ffmpegPath: String?,
+        preferredFilenameTitle: String?
+    ) -> [String] {
+        let outputTemplate: String
+        if let preferredFilenameTitle {
+            let sanitized = Self.sanitizeFilename(preferredFilenameTitle)
+            if !sanitized.isEmpty {
+                // Escape '%' so yt-dlp doesn't treat literal percent signs in titles as template placeholders
+                let escaped = sanitized.replacingOccurrences(of: "%", with: "%%")
+                outputTemplate = "\(escaped).%(ext)s"
+            } else {
+                outputTemplate = "%(title).180B.%(ext)s"
+            }
+        } else {
+            outputTemplate = "%(title).180B.%(ext)s"
+        }
+
+        var args: [String] = [
+            "--continue",
+            "--part",
+            "--progress",
+            "--progress-delta", "0.2",
+            "--newline",
+            "--no-colors",
+            "--no-playlist",
+            "--progress-template", "download:DOWNBIE|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress.status)s|%(progress.fragment_index)s|%(progress.fragment_count)s",
+            "--print", "after_move:DOWNBIE_FILE|%(filepath)s",
+            "-P", options.outputDirectory.path,
+            "-o", outputTemplate
+        ]
+
+        if let ffmpegPath {
+            let ffmpegDir = (ffmpegPath as NSString).deletingLastPathComponent
+            args.append(contentsOf: ["--ffmpeg-location", ffmpegDir])
+        }
+
+        if let referer = options.refererURL?.absoluteString, !referer.isEmpty {
+            args.append(contentsOf: ["--referer", referer])
+        }
+        if let userAgent = options.userAgent, !userAgent.isEmpty {
+            args.append(contentsOf: ["--user-agent", userAgent])
+        }
+        if let cookiesPath = options.cookiesFilePath, !cookiesPath.isEmpty,
+           FileManager.default.fileExists(atPath: cookiesPath) {
+            args.append(contentsOf: ["--cookies", cookiesPath])
+        }
+
+        // Quality & format selection
+        switch options.quality {
+        case .best:
+            args.append(contentsOf: ["-f", "bv*+ba/b"])
+        case .uhd4K:
+            args.append(contentsOf: ["-f", "bv*[height<=2160]+ba/b[height<=2160]/bv*+ba/b"])
+        case .fullHD:
+            args.append(contentsOf: ["-f", "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b"])
+        case .hd720:
+            args.append(contentsOf: ["-f", "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b"])
+        case .audioOnly:
+            args.append(contentsOf: [
+                "-x",
+                "--audio-format", options.audioFormat.rawValue,
+                "--audio-quality", "0"
+            ])
+        }
+
+        // Postprocessing container
+        if options.quality != .audioOnly {
+            switch options.postprocess {
+            case .remuxMP4:
+                args.append(contentsOf: ["--merge-output-format", "mp4", "--remux-video", "mp4"])
+            case .videoToolboxMP4:
+                args.append(contentsOf: ["--merge-output-format", "mp4"])
+            case .original:
+                break
+            }
+        }
+
+        // Subtitles
+        switch options.subtitleMode {
+        case .none:
+            break
+        case .separateSRT:
+            args.append(contentsOf: [
+                "--write-subs",
+                "--write-auto-subs",
+                "--sub-langs", options.subtitleLanguages,
+                "--convert-subs", "srt"
+            ])
+        case .embed:
+            args.append(contentsOf: [
+                "--write-subs",
+                "--write-auto-subs",
+                "--sub-langs", options.subtitleLanguages,
+                "--convert-subs", "srt",
+                "--embed-subs"
+            ])
+        }
+
+        args.append(url.absoluteString)
+        return args
+    }
+
+    private func fetchMetadata(
+        id: UUID,
+        url: URL,
+        options: DownloadOptions,
+        ytDlpPath: String
+    ) async -> VideoMetadata? {
+        var args = [
+            "--dump-single-json",
+            "--no-download",
+            "--no-playlist",
+            "--no-warnings",
+            "--skip-download"
+        ]
+        if let referer = options.refererURL?.absoluteString, !referer.isEmpty {
+            args.append(contentsOf: ["--referer", referer])
+        }
+        if let userAgent = options.userAgent, !userAgent.isEmpty {
+            args.append(contentsOf: ["--user-agent", userAgent])
+        }
+        if let cookiesPath = options.cookiesFilePath, !cookiesPath.isEmpty,
+           FileManager.default.fileExists(atPath: cookiesPath) {
+            args.append(contentsOf: ["--cookies", cookiesPath])
+        }
+        args.append(url.absoluteString)
+
+        let output = await runProcessCapture(id: id, executable: ytDlpPath, arguments: args)
+        guard let data = output?.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+
+        let title = json["title"] as? String
+        let uploader = (json["uploader"] as? String) ?? (json["channel"] as? String)
+        let duration = json["duration"] as? Double
+        let thumbnail = (json["thumbnail"] as? String).flatMap(URL.init(string:))
+        let extractor = (json["extractor_key"] as? String) ?? (json["extractor"] as? String)
+
+        return VideoMetadata(
+            title: title,
+            uploader: uploader,
+            duration: duration,
+            thumbnailURL: thumbnail,
+            extractor: extractor
+        )
+    }
+
+    private func transcodeWithVideoToolbox(
+        id: UUID,
+        inputURL: URL,
+        ffmpegPath: String
+    ) async throws -> URL {
+        let directory = inputURL.deletingLastPathComponent()
+        let baseName = inputURL.deletingPathExtension().lastPathComponent
+        let tempOutput = directory.appendingPathComponent("\(baseName)_compatible.mp4")
+
+        let args = [
+            "-y",
+            "-i", inputURL.path,
+            "-c:v", "h264_videotoolbox",
+            "-q:v", "65",
+            "-pix_fmt", "yuv420p",
+            "-c:a", "aac",
+            "-b:a", "192k",
+            "-movflags", "+faststart",
+            tempOutput.path
+        ]
+
+        let result = try await runProcessStreaming(
+            id: id,
+            executable: ffmpegPath,
+            arguments: args,
+            onLine: { _ in }
+        )
+
+        if cancelledIDs.contains(id) {
+            try? FileManager.default.removeItem(at: tempOutput)
+            throw DownloadEngineError.cancelled
+        }
+
+        guard result.exitCode == 0 else {
+            try? FileManager.default.removeItem(at: tempOutput)
+            throw DownloadEngineError.processFailed(result.exitCode, "FFmpeg VideoToolbox 轉檔失敗：\(result.lastErrorLine)")
+        }
+
+        let finalURL = directory.appendingPathComponent("\(baseName).mp4")
+        if inputURL.path == finalURL.path {
+            _ = try FileManager.default.replaceItemAt(finalURL, withItemAt: tempOutput)
+            return finalURL
+        } else {
+            try? FileManager.default.removeItem(at: finalURL)
+            try FileManager.default.moveItem(at: tempOutput, to: finalURL)
+            try? FileManager.default.removeItem(at: inputURL)
+            return finalURL
+        }
+    }
+
+    private func runCustomPostprocessScript(
+        id: UUID,
+        scriptPath: String,
+        outputFile: URL,
+        sourceURL: URL,
+        onEvent: @escaping @Sendable (DownloadEvent) -> Void
+    ) async throws {
+        guard FileManager.default.fileExists(atPath: scriptPath) else {
+            throw DownloadEngineError.processFailed(-1, "找不到自訂後製腳本：\(scriptPath)")
+        }
+
+        let extraEnv: [String: String] = [
+            "DOWNBIE_FILE": outputFile.path,
+            "DOWNBIE_URL": sourceURL.absoluteString,
+            "DOWNBIE_DIR": outputFile.deletingLastPathComponent().path
+        ]
+
+        let result = try await runProcessStreaming(
+            id: id,
+            executable: "/bin/zsh",
+            arguments: [scriptPath, outputFile.path],
+            extraEnvironment: extraEnv
+        ) { line in
+            if let parsed = Self.parseDownbieProgress(line) {
+                onEvent(.progress(fraction: parsed.fraction, speed: "", eta: ""))
+                if let message = parsed.message, !message.isEmpty {
+                    onEvent(.detail(message))
+                }
+            } else {
+                onEvent(.detail(line))
+            }
+        }
+
+        if cancelledIDs.contains(id) {
+            throw DownloadEngineError.cancelled
+        }
+
+        if result.exitCode != 0 {
+            throw DownloadEngineError.processFailed(result.exitCode, "自訂後製腳本執行失敗：\(result.lastErrorLine)")
+        }
+    }
+
+    /// Parses `Downbie_progress(0.75, "Uploading...")` or `Downbie_progress(0.75)`
+    nonisolated static func parseDownbieProgress(_ line: String) -> (fraction: Double, message: String?)? {
+        let pattern = #"Downbie_progress\(\s*([0-9]*\.?[0-9]+)\s*(?:,\s*"([^"]*)")?\s*\)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..<line.endIndex, in: line)),
+              let numRange = Range(match.range(at: 1), in: line),
+              let value = Double(line[numRange]) else {
+            return nil
+        }
+
+        let clamped = min(max(value, 0.0), 1.0)
+        var message: String? = nil
+        if match.numberOfRanges >= 3, let msgRange = Range(match.range(at: 2), in: line) {
+            message = String(line[msgRange])
+        }
+        return (clamped, message)
+    }
+
+    /// Chooses a clean media title: uses yt-dlp's extracted title if meaningful, otherwise falls back to the webpage/media title.
+    nonisolated static func resolvePreferredTitle(metadataTitle: String?, suggestedTitle: String?) -> String? {
+        let cleanedMeta = metadataTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cleanedSuggested = suggestedTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        if !cleanedMeta.isEmpty && !isGenericStreamTitle(cleanedMeta) {
+            return cleanedMeta
+        }
+        if !cleanedSuggested.isEmpty {
+            return cleanedSuggested
+        }
+        return cleanedMeta.isEmpty ? nil : cleanedMeta
+    }
+
+    nonisolated static func isGenericStreamTitle(_ title: String) -> Bool {
+        let lower = title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let genericNames: Set<String> = [
+            "index", "master", "playlist", "chunklist", "manifest",
+            "video", "audio", "stream", "media", "output", "play",
+            "player", "embed", "watch", "hls", "dash", "main",
+            "720p", "1080p", "2160p", "4k", "hd", "sd"
+        ]
+        if genericNames.contains(lower) {
+            return true
+        }
+        // Check stripped extension (e.g. "index.m3u8" or "master.mpd")
+        let base = (lower as NSString).deletingPathExtension
+        if genericNames.contains(base) {
+            return true
+        }
+        return false
+    }
+
+    nonisolated static func sanitizeFilename(_ raw: String) -> String {
+        let invalidChars = CharacterSet(charactersIn: "/:\\*?\"<>|\n\r\t\0")
+        let replaced = raw.unicodeScalars.map { invalidChars.contains($0) ? " " : String($0) }.joined()
+        let collapsed = replaced
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+            .trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+
+        if collapsed.count > 140 {
+            return String(collapsed.prefix(140)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return collapsed
+    }
+
+    private func runProcessCapture(id: UUID, executable: String, arguments: [String]) async -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+
+        let stdoutPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = Pipe()
+
+        processRegistry.register(process, for: id)
+        defer { processRegistry.remove(id: id) }
+
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    try process.run()
+                    let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+                    process.waitUntilExit()
+                    let text = process.terminationStatus == 0 ? String(data: data, encoding: .utf8) : nil
+                    continuation.resume(returning: text)
+                } catch {
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
+    }
+
+    private struct StreamResult: Sendable {
+        let exitCode: Int32
+        let lastErrorLine: String
+    }
+
+    private func runProcessStreaming(
+        id: UUID,
+        executable: String,
+        arguments: [String],
+        extraEnvironment: [String: String] = [:],
+        onLine: @escaping @Sendable (String) -> Void
+    ) async throws -> StreamResult {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+
+        var env = ProcessInfo.processInfo.environment
+        let extraPaths = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+        env["PATH"] = extraPaths + ":" + (env["PATH"] ?? "")
+        env["PYTHONUNBUFFERED"] = "1"
+        for (key, value) in extraEnvironment {
+            env[key] = value
+        }
+        process.environment = env
+
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+
+        processRegistry.register(process, for: id)
+        defer { processRegistry.remove(id: id) }
+
+        return try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let errorCollector = ErrorLineCollector()
+                let stdoutBuffer = LineBuffer()
+                let stderrBuffer = LineBuffer()
+
+                stdoutPipe.fileHandleForReading.readabilityHandler = { handle in
+                    let data = handle.availableData
+                    guard !data.isEmpty else { return }
+                    for line in stdoutBuffer.append(data) {
+                        onLine(line)
+                    }
+                }
+
+                stderrPipe.fileHandleForReading.readabilityHandler = { handle in
+                    let data = handle.availableData
+                    guard !data.isEmpty else { return }
+                    for line in stderrBuffer.append(data) {
+                        errorCollector.record(line)
+                        onLine(line)
+                    }
+                }
+
+                do {
+                    try process.run()
+                    process.waitUntilExit()
+                    stdoutPipe.fileHandleForReading.readabilityHandler = nil
+                    stderrPipe.fileHandleForReading.readabilityHandler = nil
+
+                    let remainingOut = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+                    for line in stdoutBuffer.append(remainingOut) {
+                        onLine(line)
+                    }
+                    if let tail = stdoutBuffer.flush() {
+                        onLine(tail)
+                    }
+
+                    let remainingErr = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+                    for line in stderrBuffer.append(remainingErr) {
+                        errorCollector.record(line)
+                        onLine(line)
+                    }
+                    if let tail = stderrBuffer.flush() {
+                        errorCollector.record(tail)
+                        onLine(tail)
+                    }
+
+                    continuation.resume(returning: StreamResult(
+                        exitCode: process.terminationStatus,
+                        lastErrorLine: errorCollector.latest()
+                    ))
+                } catch {
+                    stdoutPipe.fileHandleForReading.readabilityHandler = nil
+                    stderrPipe.fileHandleForReading.readabilityHandler = nil
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+}
+
+private final class ProcessRegistry: @unchecked Sendable {
+    private let lock = NSLock()
+    private var processes: [UUID: Process] = [:]
+
+    func register(_ process: Process, for id: UUID) {
+        lock.lock()
+        processes[id] = process
+        lock.unlock()
+    }
+
+    func remove(id: UUID) {
+        lock.lock()
+        processes.removeValue(forKey: id)
+        lock.unlock()
+    }
+
+    func terminate(id: UUID) {
+        lock.lock()
+        let proc = processes.removeValue(forKey: id)
+        lock.unlock()
+        if let proc {
+            Self.terminateProcessTree(proc)
+        }
+    }
+
+    func terminateAll() {
+        lock.lock()
+        let all = Array(processes.values)
+        processes.removeAll()
+        lock.unlock()
+        for proc in all {
+            Self.terminateProcessTree(proc)
+        }
+    }
+
+    private static func terminateProcessTree(_ process: Process) {
+        guard process.isRunning else { return }
+        let rootPID = process.processIdentifier
+        let allPIDs = collectDescendantPIDs(of: rootPID) + [rootPID]
+
+        // 1. Graceful SIGTERM first so yt-dlp can flush .part files
+        for pid in allPIDs {
+            kill(pid, SIGTERM)
+        }
+
+        // 2. Wait up to 0.5s for graceful shutdown
+        let deadline = Date().addingTimeInterval(0.5)
+        while Date() < deadline {
+            let anyAlive = allPIDs.contains { kill($0, 0) == 0 }
+            if !anyAlive { return }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+
+        // 3. Escalate to SIGKILL for any stubborn process
+        let remainingPIDs = collectDescendantPIDs(of: rootPID) + allPIDs
+        for pid in Set(remainingPIDs) {
+            if kill(pid, 0) == 0 {
+                kill(pid, SIGKILL)
+            }
+        }
+    }
+
+    private static func collectDescendantPIDs(of parentPID: pid_t) -> [pid_t] {
+        var result: [pid_t] = []
+        var queue: [pid_t] = [parentPID]
+
+        while let current = queue.first {
+            queue.removeFirst()
+            let byteCount = proc_listchildpids(current, nil, 0)
+            guard byteCount > 0 else { continue }
+
+            let count = Int(byteCount) / MemoryLayout<pid_t>.stride
+            var children = [pid_t](repeating: 0, count: count)
+            let actualBytes = proc_listchildpids(current, &children, byteCount)
+            let actualCount = max(0, Int(actualBytes) / MemoryLayout<pid_t>.stride)
+
+            for child in children.prefix(actualCount) where child > 0 {
+                result.append(child)
+                queue.append(child)
+            }
+        }
+        return result
+    }
+}
+
+private final class LockedBox<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value
+
+    init(_ value: Value) {
+        self.value = value
+    }
+
+    func set(_ newValue: Value) {
+        lock.lock()
+        value = newValue
+        lock.unlock()
+    }
+
+    func get() -> Value {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+}
+
+private final class LineBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var buffer = ""
+
+    func append(_ data: Data) -> [String] {
+        guard !data.isEmpty, let chunk = String(data: data, encoding: .utf8) else { return [] }
+        lock.lock()
+        defer { lock.unlock() }
+
+        buffer += chunk.replacingOccurrences(of: "\r", with: "\n")
+        var lines: [String] = []
+        while let newlineIndex = buffer.firstIndex(of: "\n") {
+            let line = String(buffer[..<newlineIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
+            buffer.removeSubrange(...newlineIndex)
+            if !line.isEmpty {
+                lines.append(line)
+            }
+        }
+        return lines
+    }
+
+    func flush() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        let remaining = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
+        buffer = ""
+        return remaining.isEmpty ? nil : remaining
+    }
+}
+
+private final class ErrorLineCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lastLine: String = ""
+
+    func record(_ line: String) {
+        lock.lock()
+        if line.contains("ERROR:") || !lastLine.contains("ERROR:") {
+            lastLine = line
+        }
+        lock.unlock()
+    }
+
+    func latest() -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastLine
+    }
+}

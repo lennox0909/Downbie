@@ -1,0 +1,265 @@
+import AppKit
+import SwiftUI
+
+struct SettingsView: View {
+    @Bindable var manager: DownloadManager
+    @Bindable var settings: AppSettings
+    @Bindable var mcpServer = LocalMCPServer.shared
+
+    var body: some View {
+        TabView {
+            generalTab
+                .tabItem {
+                    Label("一般", systemImage: "gearshape")
+                }
+
+            mediaTab
+                .tabItem {
+                    Label("畫質與後製", systemImage: "film.stack")
+                }
+
+            toolsTab
+                .tabItem {
+                    Label("核心工具", systemImage: "wrench.and.screwdriver")
+                }
+
+            mcpTab
+                .tabItem {
+                    Label("AI 代理 (MCP)", systemImage: "cpu")
+                }
+        }
+        .frame(width: 560, height: 430)
+    }
+
+    private var generalTab: some View {
+        Form {
+            Section("儲存位置") {
+                HStack {
+                    TextField("下載資料夾", text: $settings.outputDirectoryPath)
+                        .textFieldStyle(.roundedBorder)
+                    Button("選擇…") {
+                        chooseOutputDirectory()
+                    }
+                }
+            }
+
+            Section("佇列與介面") {
+                Stepper(
+                    "最大同時下載數：\(settings.maxConcurrentDownloads)",
+                    value: $settings.maxConcurrentDownloads,
+                    in: 1...6
+                )
+                Toggle("在頂部選單列顯示 Downbie", isOn: $settings.showInMenuBar)
+            }
+        }
+        .formStyle(.grouped)
+        .padding()
+    }
+
+    private var mediaTab: some View {
+        Form {
+            Section("預設下載畫質") {
+                Picker("畫質預設", selection: $settings.defaultQuality) {
+                    ForEach(QualityPreset.allCases) { preset in
+                        Text(preset.displayName).tag(preset)
+                    }
+                }
+
+                Picker("純音訊輸出格式", selection: $settings.defaultAudioFormat) {
+                    ForEach(AudioFormat.allCases) { fmt in
+                        Text(fmt.displayName).tag(fmt)
+                    }
+                }
+            }
+
+            Section("FFmpeg 後製處理") {
+                Picker("影片容器與編碼", selection: $settings.defaultPostprocess) {
+                    ForEach(PostprocessMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+            }
+
+            Section("字幕") {
+                Picker("字幕下載方式", selection: $settings.defaultSubtitleMode) {
+                    ForEach(SubtitleMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+
+                TextField("優先語言（逗號分隔）", text: $settings.subtitleLanguages)
+            }
+
+            Section("自動化後製腳本（Shell Script）") {
+                Toggle("下載完成後執行自訂腳本", isOn: $settings.enablePostprocessScript)
+
+                if settings.enablePostprocessScript {
+                    HStack {
+                        TextField("腳本路徑（.sh / .zsh）", text: $settings.postprocessScriptPath)
+                            .textFieldStyle(.roundedBorder)
+                        Button("選擇…") {
+                            choosePostprocessScript()
+                        }
+                    }
+
+                    Text("會傳入環境變數 DOWNBIE_FILE、DOWNBIE_URL，並支援 stdout 印出 Downbie_progress(0.75, \"處理中\") 回報即時進度。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .padding()
+    }
+
+    private var toolsTab: some View {
+        Form {
+            Section("偵測狀態") {
+                toolRow(info: manager.toolStatus.ytDlp)
+                toolRow(info: manager.toolStatus.ffmpeg)
+
+                HStack {
+                    Button {
+                        Task { await manager.refreshTools() }
+                    } label: {
+                        if manager.isRefreshingTools {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text("重新偵測工具")
+                        }
+                    }
+                    .disabled(manager.isRefreshingTools)
+
+                    Spacer()
+
+                    if !manager.toolStatus.ytDlp.isAvailable {
+                        Button("複製 brew install yt-dlp") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString("brew install yt-dlp", forType: .string)
+                        }
+                    }
+                }
+            }
+
+            Section("自訂執行檔路徑（留空則自動偵測）") {
+                TextField("yt-dlp 路徑（例：/opt/homebrew/bin/yt-dlp）", text: $settings.customYtDlpPath)
+                TextField("ffmpeg 路徑（例：/opt/homebrew/bin/ffmpeg）", text: $settings.customFFmpegPath)
+            }
+        }
+        .formStyle(.grouped)
+        .padding()
+    }
+
+    private var mcpTab: some View {
+        Form {
+            Section("本地端 MCP 伺服器（Agent Access）") {
+                Toggle("啟用本地端 MCP 伺服器（預設關閉）", isOn: $settings.enableMCPServer)
+                    .onChange(of: settings.enableMCPServer) { _, enabled in
+                        if enabled {
+                            mcpServer.start(port: UInt16(clamping: settings.mcpPort))
+                        } else {
+                            mcpServer.stop()
+                        }
+                    }
+
+                HStack {
+                    TextField("本機連接埠 (127.0.0.1)", value: $settings.mcpPort, format: .number)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 110)
+
+                    Spacer()
+
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(mcpServer.isRunning ? Color.green : Color.secondary)
+                            .frame(width: 8, height: 8)
+                        Text(mcpServer.isRunning ? "運作中：\(mcpServer.endpointURLString)" : "未啟動")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                if let error = mcpServer.lastError {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+
+                HStack {
+                    Button("套用並重啟伺服器") {
+                        settings.enableMCPServer = true
+                        mcpServer.start(port: UInt16(clamping: settings.mcpPort))
+                    }
+
+                    Spacer()
+
+                    Button("複製 MCP 設定 JSON") {
+                        let snippet = """
+                        {
+                          "mcpServers": {
+                            "downbie": {
+                              "url": "http://127.0.0.1:\(settings.mcpPort)/mcp"
+                            }
+                          }
+                        }
+                        """
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(snippet, forType: .string)
+                    }
+                }
+            }
+
+            Section("已開放給 AI 代理的工具") {
+                Text("• downbie_check_url：查詢網站是否支援、解析片長與最高畫質\n• downbie_add_download：排程新增影片或音訊下載任務\n• downbie_list_downloads：查詢目前下載佇列與進度\n• downbie_list_history：查詢已完成下載的歷史紀錄")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .padding()
+    }
+
+    private func toolRow(info: ToolInfo) -> some View {
+        HStack {
+            Image(systemName: info.isAvailable ? "checkmark.circle.fill" : "xmark.circle.fill")
+                .foregroundStyle(info.isAvailable ? .green : .red)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(info.name)
+                    .font(.body.weight(.medium))
+                Text(info.path ?? "未安裝")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if let version = info.version {
+                Text(version)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func chooseOutputDirectory() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = settings.outputDirectoryURL
+
+        if panel.runModal() == .OK, let selected = panel.url {
+            settings.outputDirectoryPath = selected.path
+        }
+    }
+
+    private func choosePostprocessScript() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+
+        if panel.runModal() == .OK, let selected = panel.url {
+            settings.postprocessScriptPath = selected.path
+        }
+    }
+}
