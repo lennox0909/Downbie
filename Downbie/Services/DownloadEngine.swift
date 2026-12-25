@@ -74,6 +74,8 @@ actor DownloadEngine {
         let metadata = await fetchMetadata(id: id, url: url, options: options, ytDlpPath: ytDlpPath)
         let resolvedTitle = Self.resolvePreferredTitle(
             metadataTitle: metadata?.title,
+            extractor: metadata?.extractor,
+            sourceURL: url,
             suggestedTitle: options.suggestedTitle
         )
         if let metadata {
@@ -540,11 +542,25 @@ actor DownloadEngine {
         return (min(max(pctVal / 100.0, 0), 1), speed, eta)
     }
 
-    /// Chooses a clean media title: uses yt-dlp's extracted title if meaningful, otherwise falls back to the webpage/media title.
-    nonisolated static func resolvePreferredTitle(metadataTitle: String?, suggestedTitle: String?) -> String? {
+    /// Chooses a clean media title:
+    /// - If yt-dlp fell back to its Generic extractor (or returned a URL-stem / placeholder like `_TPL_`, `index`, `master`),
+    ///   prefer the webpage/media `suggestedTitle` captured by UGE or the browser extension.
+    /// - Otherwise (dedicated extractors like YouTube/Bilibili/Vimeo), use yt-dlp's extracted title.
+    nonisolated static func resolvePreferredTitle(
+        metadataTitle: String?,
+        extractor: String?,
+        sourceURL: URL,
+        suggestedTitle: String?
+    ) -> String? {
         let cleanedMeta = metadataTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let cleanedSuggested = suggestedTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let isGenericExtractor = (extractor ?? "").lowercased() == "generic"
+        let urlStem = sourceURL.deletingPathExtension().lastPathComponent.lowercased()
+        let metaMatchesURLStem = !urlStem.isEmpty && cleanedMeta.lowercased() == urlStem
 
+        if !cleanedSuggested.isEmpty && (isGenericExtractor || cleanedMeta.isEmpty || isGenericStreamTitle(cleanedMeta) || metaMatchesURLStem) {
+            return cleanedSuggested
+        }
         if !cleanedMeta.isEmpty && !isGenericStreamTitle(cleanedMeta) {
             return cleanedMeta
         }
@@ -560,12 +576,13 @@ actor DownloadEngine {
             "index", "master", "playlist", "chunklist", "manifest",
             "video", "audio", "stream", "media", "output", "play",
             "player", "embed", "watch", "hls", "dash", "main",
+            "_tpl_", "tpl", "file", "clip", "source", "raw", "default", "untitled",
             "720p", "1080p", "2160p", "4k", "hd", "sd"
         ]
         if genericNames.contains(lower) {
             return true
         }
-        // Check stripped extension (e.g. "index.m3u8" or "master.mpd")
+        // Check stripped extension (e.g. "index.m3u8" or "_TPL_.mp4")
         let base = (lower as NSString).deletingPathExtension
         if genericNames.contains(base) {
             return true
@@ -573,19 +590,53 @@ actor DownloadEngine {
         return false
     }
 
-    nonisolated static func sanitizeFilename(_ raw: String) -> String {
-        let invalidChars = CharacterSet(charactersIn: "/:\\*?\"<>|\n\r\t\0")
-        let replaced = raw.unicodeScalars.map { invalidChars.contains($0) ? " " : String($0) }.joined()
-        let collapsed = replaced
+    nonisolated static func sanitizeFilename(_ raw: String, maxUTF8Bytes: Int = 200) -> String {
+        let fullWidthMap: [Character: String] = [
+            "/": "／",
+            ":": "：",
+            "\\": "＼",
+            "*": "＊",
+            "?": "？",
+            "\"": "＂",
+            "<": "＜",
+            ">": "＞",
+            "|": "｜"
+        ]
+
+        var mapped = ""
+        mapped.reserveCapacity(raw.count)
+        for ch in raw {
+            if let replacement = fullWidthMap[ch] {
+                mapped.append(replacement)
+            } else if ch.unicodeScalars.allSatisfy({ CharacterSet.controlCharacters.contains($0) }) {
+                mapped.append(" ")
+            } else {
+                mapped.append(ch)
+            }
+        }
+
+        let collapsed = mapped
             .components(separatedBy: .whitespacesAndNewlines)
             .filter { !$0.isEmpty }
             .joined(separator: " ")
             .trimmingCharacters(in: CharacterSet(charactersIn: ". "))
 
-        if collapsed.count > 140 {
-            return String(collapsed.prefix(140)).trimmingCharacters(in: .whitespacesAndNewlines)
+        // Enforce UTF-8 byte limit on whole Character boundaries so APFS/HFS+ (255-byte max) never fails
+        guard collapsed.utf8.count > maxUTF8Bytes else {
+            return collapsed
         }
-        return collapsed
+
+        var truncated = ""
+        var byteCount = 0
+        for ch in collapsed {
+            let chBytes = String(ch).utf8.count
+            if byteCount + chBytes > maxUTF8Bytes {
+                break
+            }
+            truncated.append(ch)
+            byteCount += chBytes
+        }
+        return truncated.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
     }
 
     private func runProcessCapture(id: UUID, executable: String, arguments: [String]) async -> String? {
