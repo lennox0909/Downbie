@@ -17,8 +17,6 @@ struct AppSettingsSnapshot: Codable, Sendable {
     let mcpPort: Int
     let notifyOnComplete: Bool
     let handoffToPermute: Bool
-    let enableRAMDisk: Bool?
-    let ramDiskSizeGB: Int?
     let downloadBufferSizeMB: Int?
     let concurrentFragments: Int?
     let minimizeDiskMetadataWrites: Bool?
@@ -60,8 +58,6 @@ enum SettingsBackupService {
             mcpPort: settings.mcpPort,
             notifyOnComplete: settings.notifyOnComplete,
             handoffToPermute: settings.handoffToPermute,
-            enableRAMDisk: settings.enableRAMDisk,
-            ramDiskSizeGB: settings.ramDiskSizeGB,
             downloadBufferSizeMB: settings.downloadBufferSizeMB,
             concurrentFragments: settings.concurrentFragments,
             minimizeDiskMetadataWrites: settings.minimizeDiskMetadataWrites,
@@ -112,8 +108,6 @@ enum SettingsBackupService {
         settings.mcpPort = (1024...65535).contains(s.mcpPort) ? s.mcpPort : 41920
         settings.notifyOnComplete = s.notifyOnComplete
         settings.handoffToPermute = s.handoffToPermute
-        if let enableRAMDisk = s.enableRAMDisk { settings.enableRAMDisk = enableRAMDisk }
-        if let ramDiskSizeGB = s.ramDiskSizeGB, ramDiskSizeGB > 0 { settings.ramDiskSizeGB = ramDiskSizeGB }
         if let downloadBufferSizeMB = s.downloadBufferSizeMB, downloadBufferSizeMB > 0 { settings.downloadBufferSizeMB = downloadBufferSizeMB }
         if let concurrentFragments = s.concurrentFragments, (1...16).contains(concurrentFragments) { settings.concurrentFragments = concurrentFragments }
         if let minimize = s.minimizeDiskMetadataWrites { settings.minimizeDiskMetadataWrites = minimize }

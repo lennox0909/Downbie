@@ -100,7 +100,6 @@ struct DownloadOptions: Codable, Equatable, Sendable {
     var postprocessScriptPath: String? = nil
 
     // Memory & disk I/O optimization
-    var tempDirectory: URL? = nil
     var bufferSizeMB: Int? = nil
     var concurrentFragments: Int? = nil
     var minimizeDiskMetadataWrites: Bool? = nil
@@ -119,9 +118,6 @@ struct DownloadOptions: Codable, Equatable, Sendable {
         }
         if cookiesFilePath != nil {
             tags.append("UGE Cookie")
-        }
-        if tempDirectory != nil {
-            tags.append("RAM 暫存")
         }
         if enableAria2Acceleration == true {
             tags.append("多連線加速")

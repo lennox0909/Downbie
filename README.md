@@ -24,7 +24,6 @@
   - 支援切換 **macOS Safari / iOS Safari（優先 HLS）/ 自訂 User-Agent**，並自動匯出登入 Cookie 與 `Referer` 進行下載。
   - 自動擷取影片或網頁標題作為下載檔名，並支援「全部下載」。
 - **效能最佳化、低硬碟讀寫與多併發加速**：
-  - **RAM Disk 記憶體暫存區（`/Volumes/DownbieRAM`）**：可自訂 2 / 4 / 8 / 16 GB，讓所有分片暫存與合併前檔案全程在記憶體中完成，最後成品才一次循序寫入硬碟，結束 App 時自動卸載釋放記憶體。
   - **單檔多連線分段加速（`aria2c`）**：對 HTTP/HTTPS 單一檔案自動啟用最多 16 條連線分段加速並搭配記憶體磁碟快取（`--disk-cache`）。
   - **大型下載緩衝區與分片併發**：可自訂寫入緩衝區（`1 / 4 / 16 / 64 MB`）、HLS/DASH 分片併發數（`1–16`）與減少時間戳記寫入（`--no-mtime`）。
   - **同時下載數量上限（1–10 支）**：主視窗上方與設定頁皆可即時調整，調高上限立即補位啟動排隊任務。
@@ -87,7 +86,6 @@ Downbie/
 │   │   └── HistoryStore.swift   # 歷史紀錄儲存與防重複檢查
 │   ├── Services/
 │   │   ├── ToolLocator.swift    # 自動偵測 yt-dlp / ffmpeg / aria2c 路徑與版本
-│   │   ├── RAMDiskManager.swift # macOS 原生 RAM Disk 掛載、監測與自動卸載
 │   │   ├── DownloadEngine.swift # yt-dlp / ffmpeg / aria2c / VideoToolbox / 後製腳本引擎
 │   │   ├── DownloadManager.swift# 併發佇列、斷點續傳與剪貼簿解析
 │   │   ├── VideoSearchService.swift # YouTube / Bilibili 搜尋與網址檢測

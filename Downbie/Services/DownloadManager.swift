@@ -265,17 +265,7 @@ final class DownloadManager {
             let aria2cPath = toolStatus.aria2c.path
             let itemID = item.id
             let sourceURL = item.sourceURL
-            var options = item.options
-
-            // Ensure RAM Disk is mounted if user enabled RAM Disk temp storage
-            if settings.enableRAMDisk {
-                if let tempDir = RAMDiskManager.shared.activeTempDirectoryIfAvailable() {
-                    options.tempDirectory = tempDir
-                } else if await RAMDiskManager.shared.mount(sizeGB: settings.ramDiskSizeGB) {
-                    options.tempDirectory = RAMDiskManager.shared.activeTempDirectoryIfAvailable()
-                }
-                item.options.tempDirectory = options.tempDirectory
-            }
+            let options = item.options
 
             do {
                 let outputURL = try await engine.executeDownload(

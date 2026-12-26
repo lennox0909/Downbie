@@ -6,7 +6,6 @@ struct SettingsView: View {
     @Bindable var manager: DownloadManager
     @Bindable var settings: AppSettings
     @Bindable var mcpServer = LocalMCPServer.shared
-    @Bindable var ramDisk = RAMDiskManager.shared
 
     @State private var backupMessage: String?
     @State private var backupIsError = false
@@ -163,80 +162,6 @@ struct SettingsView: View {
 
     private var performanceTab: some View {
         Form {
-            Section("RAM Disk 記憶體暫存區（大幅減少硬碟讀寫）") {
-                Toggle("啟用 RAM Disk 暫存下載（分片與合併皆在記憶體完成）", isOn: $settings.enableRAMDisk)
-                    .onChange(of: settings.enableRAMDisk) { _, enabled in
-                        Task {
-                            if enabled {
-                                await ramDisk.mount(sizeGB: settings.ramDiskSizeGB)
-                            } else {
-                                await ramDisk.unmount()
-                            }
-                        }
-                    }
-
-                Picker("RAM Disk 容量（本機實體記憶體：\(ramDisk.systemPhysicalMemoryGB) GB）", selection: $settings.ramDiskSizeGB) {
-                    Text("2 GB").tag(2)
-                    Text("4 GB（推薦）").tag(4)
-                    Text("8 GB").tag(8)
-                    Text("16 GB").tag(16)
-                }
-
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(ramDisk.isMounted ? Color.green : Color.secondary)
-                        .frame(width: 8, height: 8)
-
-                    if ramDisk.isMounted {
-                        Text("已掛載 /Volumes/\(ramDisk.volumeName)（可用 \(ramDisk.formattedBytes(ramDisk.freeBytes)) / 共 \(ramDisk.formattedBytes(ramDisk.totalBytes))）")
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text("尚未掛載（啟用後會於下載時自動建立，關閉 App 時自動卸載釋放）")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                if let msg = ramDisk.statusMessage {
-                    Text(msg)
-                        .font(.caption)
-                        .foregroundStyle(.tint)
-                }
-
-                HStack {
-                    Button {
-                        Task {
-                            await ramDisk.unmount()
-                            settings.enableRAMDisk = true
-                            await ramDisk.mount(sizeGB: settings.ramDiskSizeGB)
-                        }
-                    } label: {
-                        if ramDisk.isBusy {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Text(ramDisk.isMounted ? "套用新容量並重建" : "立即建立並掛載")
-                        }
-                    }
-                    .disabled(ramDisk.isBusy)
-
-                    Button("卸載並釋放記憶體") {
-                        Task {
-                            await ramDisk.unmount()
-                        }
-                    }
-                    .disabled(!ramDisk.isMounted || ramDisk.isBusy)
-
-                    Spacer()
-
-                    Button("重新整理狀態") {
-                        ramDisk.refreshStatus()
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.caption)
-                }
-            }
-
             Section("記憶體緩衝與磁碟 I/O 最佳化") {
                 Picker("下載寫入緩衝區（--buffer-size）", selection: $settings.downloadBufferSizeMB) {
                     Text("1 MB（低記憶體）").tag(1)
@@ -269,16 +194,13 @@ struct SettingsView: View {
 
                 Toggle("減少檔案時間戳記中繼資料寫入（--no-mtime）", isOn: $settings.minimizeDiskMetadataWrites)
 
-                Text("較大的緩衝區與 RAM Disk 可避免 HLS/DASH 下載時產生大量零碎的 SSD 讀寫，只有最後封裝完成的影片才會一次循序寫入目標資料夾。")
+                Text("較大的緩衝區可避免 HLS/DASH 下載時產生大量零碎的 SSD 讀寫。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
         .padding()
-        .onAppear {
-            ramDisk.refreshStatus()
-        }
     }
 
     private var toolsTab: some View {

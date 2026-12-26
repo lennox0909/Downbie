@@ -22,11 +22,6 @@ final class DownbieAppDelegate: NSObject, NSApplicationDelegate {
         if settings.enableMCPServer {
             LocalMCPServer.shared.start(port: UInt16(clamping: settings.mcpPort))
         }
-        if settings.enableRAMDisk {
-            Task { @MainActor in
-                await RAMDiskManager.shared.mount(sizeGB: settings.ramDiskSizeGB)
-            }
-        }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -38,7 +33,6 @@ final class DownbieAppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         LocalMCPServer.shared.stop()
         DownloadManager.shared.prepareForTermination()
-        RAMDiskManager.shared.unmountSync()
     }
 }
 

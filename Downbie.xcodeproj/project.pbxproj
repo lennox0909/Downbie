@@ -10,7 +10,6 @@
 		0657574DF807536419482B28 /* UGEBrowserViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9723D70B218344066DBE2AC2 /* UGEBrowserViewModel.swift */; };
 		17075FDE82D4C1621D3587C0 /* UGEMediaSnifferScript.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCA69496A892CDE5B8F4F709 /* UGEMediaSnifferScript.swift */; };
 		1DA7D0E9B5E5A2F5BEAA1789 /* DownloadManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5A699AC9C2111B219AFAC79 /* DownloadManager.swift */; };
-		23815EEA35B92A24527A8E1B /* RAMDiskManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 231DAC8AD7C13E5030DF0ADE /* RAMDiskManager.swift */; };
 		2532CEAF24CCEA4260C7E803 /* HistoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 001A9F64003978CECCF2908A /* HistoryStore.swift */; };
 		2FA358DE5E75437A77978DFA /* SettingsBackupService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A34FFE2F9C3361B48B289201 /* SettingsBackupService.swift */; };
 		30F3D2196A3FF9F92D8A442D /* SniffedMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7D4CBDA7AE4F078BF65BCE8 /* SniffedMedia.swift */; };
@@ -40,7 +39,6 @@
 		0453E5C83FE8808EFEBAD1EC /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		1291856E3BC2DF844A6C6E21 /* UGEBrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UGEBrowserView.swift; sourceTree = "<group>"; };
 		21C55089DF0A34C76224F96E /* AddDownloadSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddDownloadSheet.swift; sourceTree = "<group>"; };
-		231DAC8AD7C13E5030DF0ADE /* RAMDiskManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RAMDiskManager.swift; sourceTree = "<group>"; };
 		25867B6254CB67E4D4EEB57E /* DownloadOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadOptions.swift; sourceTree = "<group>"; };
 		27EA02218E565555414528CA /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		29D4367734D0BF47F59D9626 /* MenuBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarView.swift; sourceTree = "<group>"; };
@@ -175,7 +173,6 @@
 				9C1061199DBE0ECC29D6EFAE /* DownloadEngine.swift */,
 				F5A699AC9C2111B219AFAC79 /* DownloadManager.swift */,
 				828ED8DD7C9A81E486D58F4F /* LocalMCPServer.swift */,
-				231DAC8AD7C13E5030DF0ADE /* RAMDiskManager.swift */,
 				A34FFE2F9C3361B48B289201 /* SettingsBackupService.swift */,
 				E763EDA29725C0D1F738E199 /* ToolLocator.swift */,
 				43199144E53270F76D5D9FBB /* VideoSearchService.swift */,
@@ -266,7 +263,6 @@
 				6952AD13E3BC0D69D662BDA1 /* HistoryView.swift in Sources */,
 				FA5A5006074D61FED1A03CCB /* LocalMCPServer.swift in Sources */,
 				31D98967DAE01F56EB4485EF /* MenuBarView.swift in Sources */,
-				23815EEA35B92A24527A8E1B /* RAMDiskManager.swift in Sources */,
 				7AFCB31BAA511706200EFA73 /* SearchView.swift in Sources */,
 				2FA358DE5E75437A77978DFA /* SettingsBackupService.swift in Sources */,
 				ADCD916CDFBEB50AD53EC5A4 /* SettingsView.swift in Sources */,
@@ -318,7 +314,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -337,7 +333,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.1;
+				MARKETING_VERSION = 1.12;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -383,7 +379,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -396,7 +392,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.1;
+				MARKETING_VERSION = 1.12;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";

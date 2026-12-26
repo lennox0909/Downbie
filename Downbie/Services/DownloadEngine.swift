@@ -262,10 +262,6 @@ actor DownloadEngine {
             "-o", outputTemplate
         ]
 
-        if let tempDir = options.tempDirectory {
-            args.append(contentsOf: ["-P", "temp:\(tempDir.path)"])
-        }
-
         if options.minimizeDiskMetadataWrites ?? true {
             args.append("--no-mtime")
         }

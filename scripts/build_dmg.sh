@@ -3,7 +3,7 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="Downbie"
-VERSION="${1:-1.1}"
+VERSION="${1:-1.12}"
 DERIVED_DATA="/tmp/DownbieReleaseDerivedData"
 STAGE_DIR="/tmp/DownbieDMGStage"
 DIST_DIR="${PROJECT_DIR}/dist"

@@ -73,14 +73,6 @@ final class AppSettings {
     }
 
     // Memory & Disk I/O optimization
-    var enableRAMDisk: Bool {
-        didSet { defaults.set(enableRAMDisk, forKey: Keys.enableRAMDisk) }
-    }
-
-    var ramDiskSizeGB: Int {
-        didSet { defaults.set(ramDiskSizeGB, forKey: Keys.ramDiskSizeGB) }
-    }
-
     var downloadBufferSizeMB: Int {
         didSet { defaults.set(downloadBufferSizeMB, forKey: Keys.downloadBufferSizeMB) }
     }
@@ -114,7 +106,6 @@ final class AppSettings {
         let activeScript = (enablePostprocessScript && !trimmedScript.isEmpty)
             ? (trimmedScript as NSString).expandingTildeInPath
             : nil
-        let ramTempDir = enableRAMDisk ? RAMDiskManager.shared.activeTempDirectoryIfAvailable() : nil
 
         return DownloadOptions(
             quality: defaultQuality,
@@ -124,7 +115,6 @@ final class AppSettings {
             postprocess: defaultPostprocess,
             outputDirectory: outputDirectoryURL,
             postprocessScriptPath: activeScript,
-            tempDirectory: ramTempDir,
             bufferSizeMB: downloadBufferSizeMB,
             concurrentFragments: concurrentFragments,
             minimizeDiskMetadataWrites: minimizeDiskMetadataWrites,
@@ -150,8 +140,6 @@ final class AppSettings {
         static let mcpPort = "downbie.mcpPort"
         static let notifyOnComplete = "downbie.notifyOnComplete"
         static let handoffToPermute = "downbie.handoffToPermute"
-        static let enableRAMDisk = "downbie.enableRAMDisk"
-        static let ramDiskSizeGB = "downbie.ramDiskSizeGB"
         static let downloadBufferSizeMB = "downbie.downloadBufferSizeMB"
         static let concurrentFragments = "downbie.concurrentFragments"
         static let minimizeDiskMetadataWrites = "downbie.minimizeDiskMetadataWrites"
@@ -207,11 +195,6 @@ final class AppSettings {
             self.notifyOnComplete = defaults.bool(forKey: Keys.notifyOnComplete)
         }
         self.handoffToPermute = defaults.bool(forKey: Keys.handoffToPermute)
-
-        self.enableRAMDisk = defaults.bool(forKey: Keys.enableRAMDisk)
-
-        let savedRAMGB = defaults.integer(forKey: Keys.ramDiskSizeGB)
-        self.ramDiskSizeGB = savedRAMGB > 0 ? savedRAMGB : 4
 
         let savedBufferMB = defaults.integer(forKey: Keys.downloadBufferSizeMB)
         self.downloadBufferSizeMB = savedBufferMB > 0 ? savedBufferMB : 16
