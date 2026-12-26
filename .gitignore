@@ -45,3 +45,8 @@ Carthage/Build/
 # Editor / Temp
 *.swp
 *~
+
+# Windows / Electron
+windows/node_modules/
+windows/dist-electron/
+windows/release/

@@ -1,0 +1,35 @@
+appId: com.leno.downbie.windows
+productName: Downbie
+copyright: Copyright © 2026 Downbie
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - build/tray-icon.png
+  - package.json
+protocols:
+  - name: Downbie URL Protocol
+    schemes:
+      - downbie
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+        - arm64
+    - target: portable
+      arch:
+        - x64
+  artifactName: Downbie-${version}-win-${arch}.${ext}
+portable:
+  artifactName: Downbie-${version}-win-${arch}-portable.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Downbie
