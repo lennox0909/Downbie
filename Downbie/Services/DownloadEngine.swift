@@ -77,6 +77,16 @@ actor DownloadEngine {
             withIntermediateDirectories: true
         )
 
+        // 0. Direct subtitle (.srt) download path (e.g., YouTube /api/timedtext or .vtt/.srt from UGE)
+        if options.subtitleOnly == true || Self.isYouTubeTimedTextURL(url) {
+            return try await downloadSubtitleAsSRT(
+                id: id,
+                url: url,
+                options: options,
+                onEvent: onEvent
+            )
+        }
+
         // 1. Fetch metadata quickly for title / thumbnail / duration
         onEvent(.stageChanged(.fetchingMetadata))
         let metadata = await fetchMetadata(id: id, url: url, options: options, ytDlpPath: ytDlpPath)
@@ -287,6 +297,163 @@ actor DownloadEngine {
         }
 
         return finalFileURL
+    }
+
+    nonisolated static func isYouTubeTimedTextURL(_ url: URL) -> Bool {
+        let host = (url.host ?? "").lowercased()
+        let path = url.path.lowercased()
+        return (host.contains("youtube.com") || host.contains("youtube-nocookie.com"))
+            && path.contains("/api/timedtext")
+    }
+
+    private func downloadSubtitleAsSRT(
+        id: UUID,
+        url: URL,
+        options: DownloadOptions,
+        onEvent: @escaping @Sendable (DownloadEvent) -> Void
+    ) async throws -> URL {
+        onEvent(.stageChanged(.fetchingMetadata))
+
+        var effectiveURL = url
+        if Self.isYouTubeTimedTextURL(url),
+           var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            var items = components.queryItems ?? []
+            items.removeAll { $0.name.lowercased() == "fmt" }
+            items.append(URLQueryItem(name: "fmt", value: "srt"))
+            components.queryItems = items
+            if let srtURL = components.url {
+                effectiveURL = srtURL
+            }
+        }
+
+        let baseTitle = options.suggestedTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = (baseTitle?.isEmpty == false) ? baseTitle! : "subtitle"
+        onEvent(.metadataLoaded(VideoMetadata(
+            title: title,
+            uploader: nil,
+            duration: nil,
+            thumbnailURL: nil,
+            extractor: "Subtitle",
+            webpageURL: options.refererURL ?? url,
+            mediaURL: effectiveURL
+        )))
+
+        if cancelledIDs.contains(id) {
+            throw DownloadEngineError.cancelled
+        }
+
+        onEvent(.stageChanged(.downloading))
+        onEvent(.detail("正在下載字幕並儲存為 .srt…"))
+
+        var request = URLRequest(url: effectiveURL)
+        request.timeoutInterval = 30
+        if let userAgent = options.userAgent, !userAgent.isEmpty {
+            request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        }
+        if let referer = options.refererURL?.absoluteString, !referer.isEmpty {
+            request.setValue(referer, forHTTPHeaderField: "Referer")
+        }
+        if let cookiesPath = options.cookiesFilePath,
+           let cookieHeader = Self.buildCookieHeader(fromNetscapeFile: cookiesPath, for: effectiveURL),
+           !cookieHeader.isEmpty {
+            request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
+        }
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if cancelledIDs.contains(id) {
+            throw DownloadEngineError.cancelled
+        }
+
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw DownloadEngineError.processFailed(
+                Int32(http.statusCode),
+                "字幕下載失敗（HTTP \(http.statusCode)）"
+            )
+        }
+
+        guard let rawText = String(data: data, encoding: .utf8),
+              !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw DownloadEngineError.processFailed(-1, "字幕內容為空（可能連結已過期，請重新整理網頁後再試）")
+        }
+
+        let srtContent = Self.convertToSRTIfNeeded(rawText)
+        let renamedTitle = renamedTitles.removeValue(forKey: id)
+        let finalBaseName = Self.sanitizeFilename(renamedTitle ?? title)
+        let safeBase = finalBaseName.isEmpty ? "subtitle" : finalBaseName
+
+        let fm = FileManager.default
+        var destination = options.outputDirectory.appendingPathComponent("\(safeBase).srt")
+        var suffix = 2
+        while fm.fileExists(atPath: destination.path) {
+            destination = options.outputDirectory.appendingPathComponent("\(safeBase) (\(suffix)).srt")
+            suffix += 1
+        }
+
+        try srtContent.write(to: destination, atomically: true, encoding: .utf8)
+        onEvent(.progress(fraction: 1.0, speed: "", eta: ""))
+        onEvent(.outputFile(destination))
+        LogManager.shared.debug("Saved subtitle SRT directly: \(destination.path)", category: "Engine")
+        return destination
+    }
+
+    nonisolated static func convertToSRTIfNeeded(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("WEBVTT") {
+            let lines = trimmed.components(separatedBy: .newlines)
+            var out: [String] = []
+            var cueIndex = 1
+            var pendingCueLines: [String] = []
+
+            func flushCue() {
+                guard !pendingCueLines.isEmpty else { return }
+                if pendingCueLines.contains(where: { $0.contains("-->") }) {
+                    out.append("\(cueIndex)")
+                    cueIndex += 1
+                    for line in pendingCueLines {
+                        if line.contains("-->") {
+                            out.append(line.replacingOccurrences(of: ".", with: ","))
+                        } else {
+                            out.append(line)
+                        }
+                    }
+                    out.append("")
+                }
+                pendingCueLines.removeAll()
+            }
+
+            for line in lines.dropFirst() {
+                let t = line.trimmingCharacters(in: .whitespaces)
+                if t.isEmpty {
+                    flushCue()
+                } else if t.hasPrefix("NOTE") || t.hasPrefix("Kind:") || t.hasPrefix("Language:") {
+                    continue
+                } else {
+                    pendingCueLines.append(line)
+                }
+            }
+            flushCue()
+            return out.isEmpty ? trimmed : out.joined(separator: "\n")
+        }
+        return raw
+    }
+
+    nonisolated static func buildCookieHeader(fromNetscapeFile path: String, for url: URL) -> String? {
+        guard let content = try? String(contentsOfFile: path, encoding: .utf8),
+              let host = url.host?.lowercased() else {
+            return nil
+        }
+        var pairs: [String] = []
+        for rawLine in content.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            let cols = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            guard cols.count >= 7 else { continue }
+            let domain = cols[0].lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            if host == domain || host.hasSuffix("." + domain) {
+                pairs.append("\(cols[5])=\(cols[6])")
+            }
+        }
+        return pairs.isEmpty ? nil : pairs.joined(separator: "; ")
     }
 
     private func buildYtDlpArguments(

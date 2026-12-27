@@ -96,6 +96,7 @@ struct DownloadOptions: Codable, Equatable, Sendable {
     var cookiesFilePath: String? = nil
     var suggestedTitle: String? = nil
     var customFilenameLocked: Bool? = nil
+    var subtitleOnly: Bool? = nil
 
     // Optional custom postprocess shell script
     var postprocessScriptPath: String? = nil

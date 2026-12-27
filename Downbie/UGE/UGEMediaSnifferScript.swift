@@ -36,6 +36,10 @@ enum UGEMediaSnifferScript {
                 // Skip Meta static resource assets (e.g. Threads/IG/FB UI placeholder videos)
                 if (lower.includes('/rsrc.php/')) return;
                 const lowerMime = (mime || '').toLowerCase();
+                const isYouTubeSubtitle =
+                    lower.includes('youtube.com/api/timedtext') ||
+                    lower.includes('youtube-nocookie.com/api/timedtext');
+
                 const isDirectMedia =
                     lower.includes('.m3u8') ||
                     lower.includes('.mpd') ||
@@ -47,8 +51,13 @@ enum UGEMediaSnifferScript {
                     lower.includes('.m4a') ||
                     lower.includes('.vtt') ||
                     lower.includes('.srt') ||
+                    lower.includes('.ass') ||
+                    lower.includes('.ttml') ||
+                    lower.includes('.lrc') ||
                     lowerMime.includes('mpegurl') ||
                     lowerMime.includes('dash+xml') ||
+                    lowerMime.includes('text/vtt') ||
+                    lowerMime.includes('ttml+xml') ||
                     lowerMime.startsWith('video/') ||
                     lowerMime.startsWith('audio/');
 
@@ -64,10 +73,25 @@ enum UGEMediaSnifferScript {
                     lower.includes('wistia.net/embed/') ||
                     lower.includes('streamable.com/e/');
 
-                if (!isDirectMedia && !isEmbeddedVideo) return;
+                if (!isDirectMedia && !isEmbeddedVideo && !isYouTubeSubtitle) return;
                 reported.add(resolved);
 
-                const effectiveTitle = (title && title.trim()) ? title.trim() : getPageTitle();
+                let effectiveTitle = (title && title.trim()) ? title.trim() : getPageTitle();
+                if (isYouTubeSubtitle && (!title || !title.trim())) {
+                    try {
+                        const u = new URL(resolved);
+                        const tlang = u.searchParams.get('tlang');
+                        const lang = u.searchParams.get('lang') || '';
+                        const kind = u.searchParams.get('kind') || '';
+                        const pageTitle = getPageTitle();
+                        const label = tlang
+                            ? 'YouTube 自動翻譯字幕 (' + tlang + ')'
+                            : (kind === 'asr'
+                                ? 'YouTube 自動字幕 (' + (lang || 'auto') + ')'
+                                : 'YouTube 字幕 (' + (lang || 'unknown') + ')');
+                        effectiveTitle = pageTitle ? (label + ' - ' + pageTitle) : label;
+                    } catch (e) {}
+                }
 
                 window.webkit.messageHandlers.\(handlerName).postMessage({
                     url: resolved,
@@ -117,6 +141,32 @@ enum UGEMediaSnifferScript {
                 if (el.currentSrc) report(el.currentSrc, 'dom', el.type || '', title);
                 if (el.src) report(el.src, 'dom', el.type || '', title);
             });
+            document.querySelectorAll('track').forEach(function(el) {
+                const src = el.getAttribute('src') || '';
+                const label = el.getAttribute('label') || el.getAttribute('srclang') || '';
+                if (src) report(src, 'track', 'text/vtt', label ? ('字幕 (' + label + ')') : '');
+            });
+            // Detect YouTube manual & auto-generated (ASR) caption tracks before CC is toggled
+            try {
+                const playerResp = window.ytInitialPlayerResponse;
+                const tracks = playerResp
+                    && playerResp.captions
+                    && playerResp.captions.playerCaptionsTracklistRenderer
+                    && playerResp.captions.playerCaptionsTracklistRenderer.captionTracks;
+                if (Array.isArray(tracks)) {
+                    const pageTitle = getPageTitle();
+                    tracks.forEach(function(track) {
+                        if (!track || !track.baseUrl) return;
+                        const lang = track.languageCode || '';
+                        const isAsr = track.kind === 'asr';
+                        const nameText = (track.name && track.name.simpleText) ? track.name.simpleText : lang;
+                        const prefix = isAsr ? 'YouTube 自動字幕' : 'YouTube 字幕';
+                        const label = nameText ? (prefix + ' (' + nameText + ')') : prefix;
+                        const finalTitle = pageTitle ? (label + ' - ' + pageTitle) : label;
+                        report(track.baseUrl, isAsr ? 'yt-asr' : 'yt-sub', 'text/vtt', finalTitle);
+                    });
+                }
+            } catch (e) {}
             document.querySelectorAll('iframe').forEach(function(el) {
                 const src = el.getAttribute('src') || el.getAttribute('data-src') || '';
                 const title = el.getAttribute('title') || el.getAttribute('aria-label') || '';

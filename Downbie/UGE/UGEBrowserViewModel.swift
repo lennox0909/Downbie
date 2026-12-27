@@ -203,6 +203,10 @@ final class UGEBrowserViewModel: NSObject {
             options.userAgent = effectiveUserAgent
             options.cookiesFilePath = cookiesPath
             options.suggestedTitle = media.title ?? media.pageTitle
+            if media.kind == .subtitle {
+                options.subtitleOnly = true
+                options.subtitleMode = .separateSRT
+            }
 
             manager.enqueue(urls: [media.url], customOptions: options)
         }

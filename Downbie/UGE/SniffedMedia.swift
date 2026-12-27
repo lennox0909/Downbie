@@ -47,7 +47,19 @@ enum SniffedMediaKind: String, CaseIterable, Sendable {
         if lowerPath.hasSuffix(".mp3") || lowerPath.hasSuffix(".m4a") || lowerPath.hasSuffix(".aac") || lowerPath.hasSuffix(".ogg") || lowerPath.hasSuffix(".flac") || lowerMime.hasPrefix("audio/") {
             return .audio
         }
-        if lowerPath.hasSuffix(".vtt") || lowerPath.hasSuffix(".srt") || lowerMime.contains("text/vtt") {
+        if lowerPath.hasSuffix(".vtt")
+            || lowerPath.hasSuffix(".srt")
+            || lowerPath.hasSuffix(".ass")
+            || lowerPath.hasSuffix(".ttml")
+            || lowerPath.hasSuffix(".lrc")
+            || lowerMime.contains("text/vtt")
+            || lowerMime.contains("application/ttml+xml")
+            || lowerMime.contains("application/x-subrip") {
+            return .subtitle
+        }
+        // YouTube manual & auto-generated (ASR) subtitles via /api/timedtext
+        if (lowerHost.contains("youtube.com") || lowerHost.contains("youtube-nocookie.com"))
+            && lowerPath.contains("/api/timedtext") {
             return .subtitle
         }
         return nil
@@ -151,6 +163,14 @@ struct SniffedMedia: Identifiable, Hashable, Sendable {
             if host.contains("dailymotion") { return "Dailymotion" }
             if host.contains("twitch") { return "Twitch" }
             if host.contains("loom") { return "Loom" }
+        }
+        if kind == .subtitle {
+            let lowerFull = url.absoluteString.lowercased()
+            if lowerFull.contains("/api/timedtext") {
+                if lowerFull.contains("tlang=") { return "自動翻譯" }
+                if lowerFull.contains("kind=asr") { return "自動字幕" }
+                return "YT 字幕"
+            }
         }
         return kind.rawValue
     }
