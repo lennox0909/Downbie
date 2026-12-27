@@ -107,20 +107,9 @@ actor DownloadEngine {
 
         // 2. Run yt-dlp download
         onEvent(.stageChanged(.downloading))
-        let args = buildYtDlpArguments(
-            url: url,
-            options: options,
-            ffmpegPath: ffmpegPath,
-            aria2cPath: aria2cPath,
-            preferredFilenameTitle: resolvedTitle
-        )
         let capturedFileURL = LockedBox<URL?>(nil)
 
-        let result = try await runProcessStreaming(
-            id: id,
-            executable: ytDlpPath,
-            arguments: args
-        ) { line in
+        let lineHandler: @Sendable (String) -> Void = { line in
             if line.hasPrefix("DOWNBIE|") {
                 let parts = line.components(separatedBy: "|")
                 if parts.count >= 5 {
@@ -175,8 +164,50 @@ actor DownloadEngine {
             }
         }
 
+        let args = buildYtDlpArguments(
+            url: url,
+            options: options,
+            ffmpegPath: ffmpegPath,
+            aria2cPath: aria2cPath,
+            preferredFilenameTitle: resolvedTitle,
+            includeSubtitles: true
+        )
+
+        var result = try await runProcessStreaming(
+            id: id,
+            executable: ytDlpPath,
+            arguments: args,
+            onLine: lineHandler
+        )
+
         if cancelledIDs.contains(id) {
             throw DownloadEngineError.cancelled
+        }
+
+        // If subtitle download was rate-limited (e.g. YouTube HTTP 429) or failed,
+        // retry downloading the video itself without subtitles instead of aborting.
+        if result.exitCode != 0,
+           options.subtitleMode != .none,
+           Self.isSubtitleDownloadError(result.lastErrorLine) {
+            onEvent(.stageChanged(.downloading))
+            onEvent(.detail("字幕下載失敗（可能遭網站限流 429），已改為繼續下載影片…"))
+            let fallbackArgs = buildYtDlpArguments(
+                url: url,
+                options: options,
+                ffmpegPath: ffmpegPath,
+                aria2cPath: aria2cPath,
+                preferredFilenameTitle: resolvedTitle,
+                includeSubtitles: false
+            )
+            result = try await runProcessStreaming(
+                id: id,
+                executable: ytDlpPath,
+                arguments: fallbackArgs,
+                onLine: lineHandler
+            )
+            if cancelledIDs.contains(id) {
+                throw DownloadEngineError.cancelled
+            }
         }
 
         if result.exitCode != 0 {
@@ -227,7 +258,8 @@ actor DownloadEngine {
         options: DownloadOptions,
         ffmpegPath: String?,
         aria2cPath: String?,
-        preferredFilenameTitle: String?
+        preferredFilenameTitle: String?,
+        includeSubtitles: Bool = true
     ) -> [String] {
         let outputTemplate: String
         if let preferredFilenameTitle {
@@ -325,28 +357,39 @@ actor DownloadEngine {
         }
 
         // Subtitles
-        switch options.subtitleMode {
-        case .none:
-            break
-        case .separateSRT:
-            args.append(contentsOf: [
-                "--write-subs",
-                "--write-auto-subs",
-                "--sub-langs", options.subtitleLanguages,
-                "--convert-subs", "srt"
-            ])
-        case .embed:
-            args.append(contentsOf: [
-                "--write-subs",
-                "--write-auto-subs",
-                "--sub-langs", options.subtitleLanguages,
-                "--convert-subs", "srt",
-                "--embed-subs"
-            ])
+        if includeSubtitles {
+            switch options.subtitleMode {
+            case .none:
+                break
+            case .separateSRT:
+                args.append(contentsOf: [
+                    "--write-subs",
+                    "--write-auto-subs",
+                    "--sub-langs", options.subtitleLanguages,
+                    "--sleep-subtitles", "2",
+                    "--convert-subs", "srt"
+                ])
+            case .embed:
+                args.append(contentsOf: [
+                    "--write-subs",
+                    "--write-auto-subs",
+                    "--sub-langs", options.subtitleLanguages,
+                    "--sleep-subtitles", "2",
+                    "--convert-subs", "srt",
+                    "--embed-subs"
+                ])
+            }
         }
 
         args.append(url.absoluteString)
         return args
+    }
+
+    nonisolated static func isSubtitleDownloadError(_ message: String) -> Bool {
+        let lower = message.lowercased()
+        return lower.contains("unable to download video subtitles")
+            || lower.contains("failed to download subtitle")
+            || (lower.contains("subtitle") && lower.contains("429"))
     }
 
     private func fetchMetadata(
