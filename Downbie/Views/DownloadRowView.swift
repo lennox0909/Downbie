@@ -11,6 +11,8 @@ struct DownloadRowView: View {
     let onOpen: () -> Void
     let onRemove: () -> Void
 
+    @State private var showingRenameSheet = false
+
     var body: some View {
         HStack(spacing: 14) {
             thumbnailView
@@ -59,7 +61,11 @@ struct DownloadRowView: View {
         .padding(.vertical, 8)
         .padding(.horizontal, 4)
         .contextMenu {
+            Button("修改檔名…") {
+                showingRenameSheet = true
+            }
             if let pageURL = item.pageURL {
+                Divider()
                 Button("複製來源網頁 URL") {
                     copyToPasteboard(pageURL.absoluteString)
                 }
@@ -67,7 +73,7 @@ struct DownloadRowView: View {
                     NSWorkspace.shared.open(pageURL)
                 }
                 Button("以 UGE 瀏覽器開啟來源網頁") {
-                    openWindow(id: "uge-browser", value: UGEWindowRequest(initialURL: pageURL.absoluteString))
+                    UGEWindowCoordinator.shared.open(url: pageURL.absoluteString, using: openWindow)
                 }
             }
             if let mediaURL = item.mediaURL {
@@ -75,6 +81,11 @@ struct DownloadRowView: View {
                 Button("複製媒體 URL") {
                     copyToPasteboard(mediaURL.absoluteString)
                 }
+            }
+        }
+        .sheet(isPresented: $showingRenameSheet) {
+            RenameDownloadSheet(currentTitle: item.title) { newName in
+                DownloadManager.shared.renameItem(item, to: newName)
             }
         }
     }
@@ -113,6 +124,13 @@ struct DownloadRowView: View {
     private func copyToPasteboard(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    private func shouldOfferUGEOpen(for errorMessage: String) -> Bool {
+        let lower = errorMessage.lowercased()
+        return lower.contains("uge")
+            || lower.contains("unsupported url")
+            || lower.contains("threads")
     }
 
     private var thumbnailView: some View {
@@ -232,10 +250,24 @@ struct DownloadRowView: View {
             }
 
         case .failed(let message):
-            Text(message)
-                .font(.caption)
-                .foregroundStyle(.red)
-                .lineLimit(2)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .lineLimit(2)
+
+                if shouldOfferUGEOpen(for: message) {
+                    let targetURL = item.pageURL ?? item.sourceURL
+                    Button {
+                        UGEWindowCoordinator.shared.open(url: targetURL.absoluteString, using: openWindow)
+                    } label: {
+                        Label("以 UGE 開啟嗅探", systemImage: "safari")
+                            .font(.caption.weight(.medium))
+                    }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+                }
+            }
 
         case .completed:
             if let fileURL = item.outputFileURL {
@@ -286,6 +318,15 @@ struct DownloadRowView: View {
                 .help("重新下載")
             }
 
+            Button {
+                showingRenameSheet = true
+            } label: {
+                Image(systemName: "pencil")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            .help("修改檔名")
+
             Button(action: onRemove) {
                 Image(systemName: "trash")
                     .foregroundStyle(.secondary)
@@ -294,5 +335,65 @@ struct DownloadRowView: View {
             .help("從清單移除")
         }
         .font(.title3)
+    }
+}
+
+private struct RenameDownloadSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let currentTitle: String
+    let onSave: (String) -> Void
+
+    @State private var name: String
+    @FocusState private var isFocused: Bool
+
+    init(currentTitle: String, onSave: @escaping (String) -> Void) {
+        self.currentTitle = currentTitle
+        self.onSave = onSave
+        self._name = State(initialValue: currentTitle)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("修改影片檔名")
+                .font(.headline)
+
+            TextField("輸入新的檔名（不含副檔名）", text: $name)
+                .textFieldStyle(.roundedBorder)
+                .focused($isFocused)
+                .onSubmit {
+                    saveAndDismiss()
+                }
+
+            Text("若影片正在下載中，系統會在下載與合併完成後自動套用新檔名。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            HStack {
+                Spacer()
+                Button("取消") {
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Button("儲存") {
+                    saveAndDismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(16)
+        .frame(width: 420)
+        .onAppear {
+            isFocused = true
+        }
+    }
+
+    private func saveAndDismiss() {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        onSave(trimmed)
+        dismiss()
     }
 }

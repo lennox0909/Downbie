@@ -3,7 +3,6 @@ import UniformTypeIdentifiers
 
 enum MainTab: String, CaseIterable, Identifiable {
     case downloads = "下載佇列"
-    case search = "內建搜尋"
     case history = "歷史紀錄"
 
     var id: String { rawValue }
@@ -38,10 +37,6 @@ struct ContentView: View {
                     } else {
                         downloadListView
                     }
-                case .search:
-                    SearchView(manager: manager) {
-                        selectedTab = .downloads
-                    }
                 case .history:
                     HistoryView(manager: manager) {
                         selectedTab = .downloads
@@ -75,7 +70,7 @@ struct ContentView: View {
                         }
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 260)
+                    .frame(width: 190)
 
                     SettingsLink {
                         Label("設定", systemImage: "gearshape")
@@ -101,7 +96,7 @@ struct ContentView: View {
                 .help("手動輸入多個網址與選項 (⌘N)")
 
                 Button {
-                    openWindow(id: "uge-browser", value: UGEWindowRequest())
+                    UGEWindowCoordinator.shared.open(using: openWindow)
                 } label: {
                     Label("內建瀏覽器", systemImage: "safari")
                 }
@@ -127,6 +122,21 @@ struct ContentView: View {
             AddDownloadSheet(settings: settings) { text, options in
                 manager.enqueue(text: text, customOptions: options)
             }
+        }
+        .sheet(item: $manager.currentFilenamePrompt) { prompt in
+            FilenamePromptSheet(
+                prompt: prompt,
+                remainingCount: manager.pendingFilenamePrompts.count,
+                onConfirm: { customName in
+                    manager.confirmFilename(promptID: prompt.id, customName: customName)
+                },
+                onUseAuto: {
+                    manager.skipFilenamePrompt(promptID: prompt.id)
+                },
+                onCancel: {
+                    manager.cancelFilenamePrompt(promptID: prompt.id)
+                }
+            )
         }
         .onReceive(NotificationCenter.default.publisher(for: .downbieOpenAddSheet)) { _ in
             showingAddSheet = true
@@ -416,6 +426,90 @@ struct ContentView: View {
         }
 
         return accepted
+    }
+}
+
+private struct FilenamePromptSheet: View {
+    let prompt: PendingFilenamePrompt
+    let remainingCount: Int
+    let onConfirm: (String) -> Void
+    let onUseAuto: () -> Void
+    let onCancel: () -> Void
+
+    @State private var filename: String
+    @FocusState private var isFieldFocused: Bool
+
+    init(
+        prompt: PendingFilenamePrompt,
+        remainingCount: Int,
+        onConfirm: @escaping (String) -> Void,
+        onUseAuto: @escaping () -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        self.prompt = prompt
+        self.remainingCount = remainingCount
+        self.onConfirm = onConfirm
+        self.onUseAuto = onUseAuto
+        self.onCancel = onCancel
+        self._filename = State(initialValue: prompt.suggestedName)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("確認影片檔名")
+                    .font(.headline)
+                Spacer()
+                if remainingCount > 1 {
+                    Text("尚餘 \(remainingCount) 個")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Text(prompt.sourceURL.absoluteString)
+                .font(.caption2.monospaced())
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .truncationMode(.middle)
+
+            VStack(alignment: .leading, spacing: 6) {
+                TextField("輸入儲存檔名（不含副檔名）", text: $filename)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($isFieldFocused)
+                    .onSubmit {
+                        onConfirm(filename)
+                    }
+
+                Text("許多網站無法提供正確標題；若留空或點選「自動標題」，將由 yt-dlp 自動決定檔名。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack {
+                Button("取消任務", role: .destructive) {
+                    onCancel()
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Spacer()
+
+                Button("自動標題") {
+                    onUseAuto()
+                }
+
+                Button("開始下載") {
+                    onConfirm(filename)
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(18)
+        .frame(width: 460)
+        .onAppear {
+            isFieldFocused = true
+        }
     }
 }
 

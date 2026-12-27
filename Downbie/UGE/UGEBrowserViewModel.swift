@@ -37,6 +37,7 @@ final class UGEBrowserViewModel: NSObject {
 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
+        config.preferences.javaScriptCanOpenWindowsAutomatically = !AppSettings.shared.enableUGEPopupBlocker
 
         let userScript = WKUserScript(
             source: UGEMediaSnifferScript.javascript,
@@ -60,6 +61,10 @@ final class UGEBrowserViewModel: NSObject {
         self.webView.uiDelegate = self
         self.webView.allowsBackForwardNavigationGestures = true
         applyUserAgent(reload: false)
+
+        if AppSettings.shared.enableUGEAdBlocker {
+            UGEContentBlocker.apply(to: config.userContentController)
+        }
     }
 
     var activeURLString: String {
@@ -128,6 +133,9 @@ final class UGEBrowserViewModel: NSObject {
     func teardownPlayback() {
         webView.stopLoading()
         webView.pauseAllMediaPlayback()
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: UGEMediaSnifferScript.handlerName)
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
         webView.loadHTMLString("", baseURL: nil)
         isLoading = false
         canGoBack = false
@@ -282,14 +290,160 @@ extension UGEBrowserViewModel: WKUIDelegate {
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        if let url = navigationAction.request.url {
-            if let onOpenNewWindow {
-                onOpenNewWindow(url)
-            } else {
-                webView.load(URLRequest(url: url))
+        guard let url = navigationAction.request.url else {
+            return nil
+        }
+
+        if AppSettings.shared.enableUGEPopupBlocker {
+            let currentHost = webView.url?.host?.lowercased() ?? ""
+            let targetHost = url.host?.lowercased() ?? ""
+            let isAdHost = UGEContentBlocker.isLikelyAdURL(url)
+            let isSameSite = !currentHost.isEmpty && !targetHost.isEmpty && (
+                targetHost == currentHost
+                    || targetHost.hasSuffix("." + currentHost)
+                    || currentHost.hasSuffix("." + targetHost)
+            )
+
+            if isAdHost || !isSameSite {
+                LogManager.shared.debug("Blocked popup window: \(url.absoluteString)", category: "UGE")
+                return nil
             }
+
+            // Same-site target="_blank" link: load in the current UGE window instead of spawning a popup window
+            webView.load(URLRequest(url: url))
+            return nil
+        }
+
+        if let onOpenNewWindow {
+            onOpenNewWindow(url)
+        } else {
+            webView.load(URLRequest(url: url))
         }
         return nil
+    }
+}
+
+@MainActor
+enum UGEContentBlocker {
+    private static let identifier = "com.leno.Downbie.UGEAdBlocker"
+    private static var cachedRuleList: WKContentRuleList?
+
+    private static let blockedDomains: [String] = [
+        "doubleclick.net",
+        "googlesyndication.com",
+        "googleadservices.com",
+        "google-analytics.com",
+        "googletagmanager.com",
+        "adservice.google.com",
+        "pagead2.googlesyndication.com",
+        "popads.net",
+        "popcash.net",
+        "propellerads.com",
+        "adsterra.com",
+        "highperformanceformat.com",
+        "profitabledisplaynetwork.com",
+        "exoclick.com",
+        "exosrv.com",
+        "juicyads.com",
+        "trafficjunky.net",
+        "trafficjunky.com",
+        "trafficstars.com",
+        "taboola.com",
+        "outbrain.com",
+        "criteo.com",
+        "adnxs.com",
+        "mgid.com",
+        "monetag.com",
+        "hilltopads.com",
+        "clickadu.com",
+        "adcolony.com",
+        "unityads.unity3d.com",
+        "applovin.com",
+        "pubmatic.com",
+        "rubiconproject.com",
+        "openx.net",
+        "casalemedia.com",
+        "scorecardresearch.com",
+        "quantserve.com",
+        "hotjar.com",
+        "yandex.ru/ads",
+        "acscdn.com",
+        "realsrv.com",
+        "syndication.realsrv.com",
+        "magsrv.com",
+        "pemsrv.com",
+        "admaven.com",
+        "alwingulla.com",
+        "onmarshtompor.com"
+    ]
+
+    static func isLikelyAdURL(_ url: URL) -> Bool {
+        let host = url.host?.lowercased() ?? ""
+        let abs = url.absoluteString.lowercased()
+        for domain in blockedDomains {
+            let clean = domain.lowercased()
+            if clean.contains("/") {
+                if abs.contains(clean) { return true }
+            } else if host == clean || host.hasSuffix("." + clean) {
+                return true
+            }
+        }
+        return false
+    }
+
+    static func apply(to controller: WKUserContentController) {
+        if let cachedRuleList {
+            controller.add(cachedRuleList)
+            return
+        }
+
+        let rulesJSON = buildRulesJSON()
+        WKContentRuleListStore.default().compileContentRuleList(
+            forIdentifier: identifier,
+            encodedContentRuleList: rulesJSON
+        ) { ruleList, error in
+            if let error {
+                LogManager.shared.error("Failed to compile UGE AdBlocker rules: \(error.localizedDescription)", category: "UGE")
+                return
+            }
+            if let ruleList {
+                Task { @MainActor in
+                    cachedRuleList = ruleList
+                    controller.add(ruleList)
+                }
+            }
+        }
+    }
+
+    private static func buildRulesJSON() -> String {
+        var rules: [[String: Any]] = blockedDomains.compactMap { domain in
+            let escaped = NSRegularExpression.escapedPattern(for: domain)
+            let filter: String
+            if domain.contains("/") {
+                filter = "^https?://([^/]+\\.)?\(escaped)"
+            } else {
+                filter = "^https?://([^/]+\\.)?\(escaped)(/|:|$)"
+            }
+            return [
+                "trigger": ["url-filter": filter],
+                "action": ["type": "block"]
+            ]
+        }
+
+        // Common cosmetic hiding for sticky/floating ad banners
+        rules.append([
+            "trigger": ["url-filter": ".*"],
+            "action": [
+                "type": "css-display-none",
+                "selector": "ins.adsbygoogle, [id^='google_ads_'], [id^='div-gpt-ad'], .ad-banner, .popup-ad, .popunder"
+            ]
+        ])
+
+        guard let data = try? JSONSerialization.data(withJSONObject: rules),
+              let json = String(data: data, encoding: .utf8) else {
+            return "[]"
+        }
+        return json
     }
 }
 

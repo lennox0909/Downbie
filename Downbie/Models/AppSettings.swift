@@ -1,6 +1,37 @@
 import Foundation
 import Observation
 
+enum LogLevel: String, CaseIterable, Identifiable, Codable, Sendable {
+    case verbose = "verbose"
+    case debug = "debug"
+    case warning = "warning"
+    case error = "error"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .verbose: return "詳細"
+        case .debug: return "除錯"
+        case .warning: return "警告"
+        case .error: return "錯誤"
+        }
+    }
+
+    var severity: Int {
+        switch self {
+        case .verbose: return 0
+        case .debug: return 1
+        case .warning: return 2
+        case .error: return 3
+        }
+    }
+
+    var fileTag: String {
+        rawValue.uppercased()
+    }
+}
+
 @MainActor
 @Observable
 final class AppSettings {
@@ -97,6 +128,59 @@ final class AppSettings {
         didSet { defaults.set(ugeDefaultMuted, forKey: Keys.ugeDefaultMuted) }
     }
 
+    var allowMultipleUGEWindows: Bool {
+        didSet { defaults.set(allowMultipleUGEWindows, forKey: Keys.allowMultipleUGEWindows) }
+    }
+
+    var maxUGEWindows: Int {
+        didSet { defaults.set(maxUGEWindows, forKey: Keys.maxUGEWindows) }
+    }
+
+    var enableUGEAdBlocker: Bool {
+        didSet { defaults.set(enableUGEAdBlocker, forKey: Keys.enableUGEAdBlocker) }
+    }
+
+    var enableUGEPopupBlocker: Bool {
+        didSet { defaults.set(enableUGEPopupBlocker, forKey: Keys.enableUGEPopupBlocker) }
+    }
+
+    var askFilenameBeforeDownload: Bool {
+        didSet { defaults.set(askFilenameBeforeDownload, forKey: Keys.askFilenameBeforeDownload) }
+    }
+
+    var enableYtDlpTool: Bool {
+        didSet { defaults.set(enableYtDlpTool, forKey: Keys.enableYtDlpTool) }
+    }
+
+    var enableFFmpegTool: Bool {
+        didSet { defaults.set(enableFFmpegTool, forKey: Keys.enableFFmpegTool) }
+    }
+
+    var enableAria2cTool: Bool {
+        didSet { defaults.set(enableAria2cTool, forKey: Keys.enableAria2cTool) }
+    }
+
+    var enableLogging: Bool {
+        didSet {
+            defaults.set(enableLogging, forKey: Keys.enableLogging)
+            LogManager.shared.configure(enabled: enableLogging, level: logLevel, crashLogsEnabled: enableCrashLogs)
+        }
+    }
+
+    var logLevel: LogLevel {
+        didSet {
+            defaults.set(logLevel.rawValue, forKey: Keys.logLevel)
+            LogManager.shared.configure(enabled: enableLogging, level: logLevel, crashLogsEnabled: enableCrashLogs)
+        }
+    }
+
+    var enableCrashLogs: Bool {
+        didSet {
+            defaults.set(enableCrashLogs, forKey: Keys.enableCrashLogs)
+            LogManager.shared.configure(enabled: enableLogging, level: logLevel, crashLogsEnabled: enableCrashLogs)
+        }
+    }
+
     var outputDirectoryURL: URL {
         URL(fileURLWithPath: (outputDirectoryPath as NSString).expandingTildeInPath, isDirectory: true)
     }
@@ -146,6 +230,17 @@ final class AppSettings {
         static let enableAria2Acceleration = "downbie.enableAria2Acceleration"
         static let aria2Connections = "downbie.aria2Connections"
         static let ugeDefaultMuted = "downbie.ugeDefaultMuted"
+        static let allowMultipleUGEWindows = "downbie.allowMultipleUGEWindows"
+        static let maxUGEWindows = "downbie.maxUGEWindows"
+        static let enableUGEAdBlocker = "downbie.enableUGEAdBlocker"
+        static let enableUGEPopupBlocker = "downbie.enableUGEPopupBlocker"
+        static let askFilenameBeforeDownload = "downbie.askFilenameBeforeDownload"
+        static let enableYtDlpTool = "downbie.enableYtDlpTool"
+        static let enableFFmpegTool = "downbie.enableFFmpegTool"
+        static let enableAria2cTool = "downbie.enableAria2cTool"
+        static let enableLogging = "downbie.enableLogging"
+        static let logLevel = "downbie.logLevel"
+        static let enableCrashLogs = "downbie.enableCrashLogs"
     }
 
     private init() {
@@ -218,5 +313,65 @@ final class AppSettings {
         self.aria2Connections = (1...16).contains(savedAria2Conn) ? savedAria2Conn : 16
 
         self.ugeDefaultMuted = defaults.bool(forKey: Keys.ugeDefaultMuted)
+
+        if defaults.object(forKey: Keys.allowMultipleUGEWindows) == nil {
+            self.allowMultipleUGEWindows = true
+        } else {
+            self.allowMultipleUGEWindows = defaults.bool(forKey: Keys.allowMultipleUGEWindows)
+        }
+
+        let savedMaxUGE = defaults.integer(forKey: Keys.maxUGEWindows)
+        self.maxUGEWindows = (1...10).contains(savedMaxUGE) ? savedMaxUGE : 2
+
+        if defaults.object(forKey: Keys.enableUGEAdBlocker) == nil {
+            self.enableUGEAdBlocker = true
+        } else {
+            self.enableUGEAdBlocker = defaults.bool(forKey: Keys.enableUGEAdBlocker)
+        }
+
+        if defaults.object(forKey: Keys.enableUGEPopupBlocker) == nil {
+            self.enableUGEPopupBlocker = true
+        } else {
+            self.enableUGEPopupBlocker = defaults.bool(forKey: Keys.enableUGEPopupBlocker)
+        }
+
+        if defaults.object(forKey: Keys.askFilenameBeforeDownload) == nil {
+            self.askFilenameBeforeDownload = true
+        } else {
+            self.askFilenameBeforeDownload = defaults.bool(forKey: Keys.askFilenameBeforeDownload)
+        }
+
+        if defaults.object(forKey: Keys.enableYtDlpTool) == nil {
+            self.enableYtDlpTool = true
+        } else {
+            self.enableYtDlpTool = defaults.bool(forKey: Keys.enableYtDlpTool)
+        }
+
+        if defaults.object(forKey: Keys.enableFFmpegTool) == nil {
+            self.enableFFmpegTool = true
+        } else {
+            self.enableFFmpegTool = defaults.bool(forKey: Keys.enableFFmpegTool)
+        }
+
+        if defaults.object(forKey: Keys.enableAria2cTool) == nil {
+            self.enableAria2cTool = true
+        } else {
+            self.enableAria2cTool = defaults.bool(forKey: Keys.enableAria2cTool)
+        }
+
+        if defaults.object(forKey: Keys.enableLogging) == nil {
+            self.enableLogging = true
+        } else {
+            self.enableLogging = defaults.bool(forKey: Keys.enableLogging)
+        }
+
+        self.logLevel = defaults.string(forKey: Keys.logLevel)
+            .flatMap(LogLevel.init(rawValue:)) ?? .debug
+
+        if defaults.object(forKey: Keys.enableCrashLogs) == nil {
+            self.enableCrashLogs = true
+        } else {
+            self.enableCrashLogs = defaults.bool(forKey: Keys.enableCrashLogs)
+        }
     }
 }

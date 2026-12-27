@@ -9,6 +9,9 @@ struct SettingsView: View {
 
     @State private var backupMessage: String?
     @State private var backupIsError = false
+    @State private var infoPopoverTool: CoreTool?
+    @State private var crashLogCount = LogManager.shared.crashLogCount()
+    @State private var logNotice: String?
 
     var body: some View {
         TabView {
@@ -32,12 +35,17 @@ struct SettingsView: View {
                     Label("核心工具", systemImage: "wrench.and.screwdriver")
                 }
 
+            logsTab
+                .tabItem {
+                    Label("日誌", systemImage: "doc.text.magnifyingglass")
+                }
+
             mcpTab
                 .tabItem {
                     Label("AI 代理 (MCP)", systemImage: "cpu")
                 }
         }
-        .frame(width: 600, height: 470)
+        .frame(width: 640, height: 480)
     }
 
     private var generalTab: some View {
@@ -63,7 +71,17 @@ struct SettingsView: View {
                 }
                 Toggle("在頂部選單列顯示 Downbie", isOn: $settings.showInMenuBar)
                 Toggle("下載完成時顯示系統通知", isOn: $settings.notifyOnComplete)
+                Toggle("加入下載列表後先詢問影片檔名", isOn: $settings.askFilenameBeforeDownload)
                 Toggle("開啟 UGE 瀏覽器時預設為靜音模式", isOn: $settings.ugeDefaultMuted)
+                Toggle("允許同時開啟多個 UGE 視窗", isOn: $settings.allowMultipleUGEWindows)
+                Stepper(
+                    "最多同時開啟 UGE 視窗數：\(settings.maxUGEWindows) 個",
+                    value: $settings.maxUGEWindows,
+                    in: 1...10
+                )
+                .disabled(!settings.allowMultipleUGEWindows)
+                Toggle("啟用 UGE 內建擋廣告（WebKit Content Blocker）", isOn: $settings.enableUGEAdBlocker)
+                Toggle("防止廣告彈窗以新 UGE 視窗跳出", isOn: $settings.enableUGEPopupBlocker)
             }
 
             Section("個人設定備份與還原") {
@@ -177,9 +195,9 @@ struct SettingsView: View {
                 )
 
                 Toggle("單檔多連線分段加速（aria2c）", isOn: $settings.enableAria2Acceleration)
-                    .disabled(!manager.toolStatus.aria2c.isAvailable)
+                    .disabled(!(settings.enableAria2cTool && manager.toolStatus.aria2c.isAvailable))
 
-                if manager.toolStatus.aria2c.isAvailable {
+                if settings.enableAria2cTool && manager.toolStatus.aria2c.isAvailable {
                     Picker("單檔同時連線數（aria2c -x/-s）", selection: $settings.aria2Connections) {
                         Text("4 連線").tag(4)
                         Text("8 連線").tag(8)
@@ -187,7 +205,7 @@ struct SettingsView: View {
                     }
                     .disabled(!settings.enableAria2Acceleration)
                 } else {
-                    Text("尚未安裝 aria2c，請執行 brew install aria2 後重新偵測工具即可啟用單檔多連線加速。")
+                    Text("請前往「核心工具」開啟 aria2c 開關以自動下載並啟用單檔多連線加速。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -205,32 +223,36 @@ struct SettingsView: View {
 
     private var toolsTab: some View {
         Form {
-            Section("偵測狀態") {
-                toolRow(info: manager.toolStatus.ytDlp)
-                toolRow(info: manager.toolStatus.ffmpeg)
-                toolRow(info: manager.toolStatus.aria2c)
-
-                HStack {
-                    Button {
-                        Task { await manager.refreshTools() }
-                    } label: {
-                        if manager.isRefreshingTools {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Text("重新偵測工具")
-                        }
-                    }
-                    .disabled(manager.isRefreshingTools)
-
-                    Spacer()
-
-                    if !manager.toolStatus.ytDlp.isAvailable {
-                        Button("複製 brew install yt-dlp") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString("brew install yt-dlp", forType: .string)
-                        }
-                    }
+            Section {
+                ForEach(CoreTool.allCases) { tool in
+                    coreToolToggleRow(tool: tool)
                 }
+            } header: {
+                HStack(spacing: 6) {
+                    Text(coreToolsHeaderStatusText)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+
+                    Button {
+                        Task { await manager.updateAllEnabledTools() }
+                    } label: {
+                        if manager.isRefreshingTools || manager.isUpdatingTools {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.clockwise.circle")
+                                .font(.body)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(manager.isRefreshingTools || manager.isUpdatingTools)
+                    .help("檢查並更新所有已啟用的核心工具")
+                }
+            } footer: {
+                Text("開啟開關後，若尚未安裝會自動下載，已安裝則會自動檢查並更新版本（優先透過 Homebrew，無 Homebrew 時 yt-dlp 會改以官方獨立執行檔下載）。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Section("自訂執行檔路徑（留空則自動偵測）") {
@@ -240,6 +262,196 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .padding()
+    }
+
+    private var coreToolsHeaderStatusText: String {
+        if manager.isUpdatingTools {
+            return "正在下載或更新核心工具…"
+        }
+        if manager.isRefreshingTools {
+            return "正在檢查核心工具版本…"
+        }
+        let enabledTools = CoreTool.allCases.filter { manager.isToolEnabled($0) }
+        if enabledTools.isEmpty {
+            return "目前未啟用任何核心工具"
+        }
+        let missingCount = enabledTools.filter { !manager.toolStatus.info(for: $0).isAvailable }.count
+        if missingCount > 0 {
+            return "有 \(missingCount) 個已啟用的核心工具尚未就緒"
+        }
+        return "所有已啟用的核心工具皆已就緒"
+    }
+
+    private func coreToolToggleRow(tool: CoreTool) -> some View {
+        let info = manager.toolStatus.info(for: tool)
+        let opState = manager.toolOperationStates[tool] ?? .idle
+        let binding = Binding<Bool>(
+            get: { manager.isToolEnabled(tool) },
+            set: { manager.setToolEnabled(tool, enabled: $0) }
+        )
+
+        return HStack(spacing: 12) {
+            Toggle("", isOn: binding)
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .controlSize(.small)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(info.name)
+                        .font(.body.weight(.semibold))
+
+                    if let version = info.version, !version.isEmpty {
+                        Text(version)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    } else if manager.isToolEnabled(tool) && !opState.isWorking {
+                        Text("未安裝")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+
+                    if opState.isWorking {
+                        ProgressView()
+                            .controlSize(.mini)
+                    }
+                }
+
+                if let statusMsg = opState.message {
+                    Text(statusMsg)
+                        .font(.caption)
+                        .foregroundStyle(statusColor(for: opState))
+                        .lineLimit(1)
+                } else {
+                    Text(tool.descriptionText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                infoPopoverTool = (infoPopoverTool == tool) ? nil : tool
+            } label: {
+                Image(systemName: "info.circle")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            .popover(isPresented: Binding(
+                get: { infoPopoverTool == tool },
+                set: { if !$0 { infoPopoverTool = nil } }
+            )) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(tool.displayName)
+                        .font(.headline)
+                    Text(tool.descriptionText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Divider()
+                    LabeledContent("狀態", value: info.isAvailable ? "已安裝" : "未安裝")
+                        .font(.caption)
+                    if let version = info.version {
+                        LabeledContent("版本", value: version)
+                            .font(.caption)
+                    }
+                    if let path = info.path {
+                        Text(path)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                }
+                .padding(12)
+                .frame(minWidth: 240)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func statusColor(for state: ToolOperationState) -> Color {
+        switch state {
+        case .idle: return .secondary
+        case .working: return .accentColor
+        case .succeeded: return .green
+        case .failed: return .red
+        }
+    }
+
+    private var logsTab: some View {
+        Form {
+            Section("日誌") {
+                Picker(selection: $settings.logLevel) {
+                    ForEach(LogLevel.allCases) { level in
+                        Text(level.displayName).tag(level)
+                    }
+                } label: {
+                    Label("Log 等級", systemImage: "cylinder.split.1x2")
+                }
+
+                HStack {
+                    Text("記錄日誌")
+                    Spacer()
+                    Button("開啟日誌資料夾") {
+                        LogManager.shared.openLogsFolder()
+                    }
+                    Toggle("", isOn: $settings.enableLogging)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                }
+            }
+
+            Section("當機日誌") {
+                Toggle("啟用當機日誌記錄（NSException / 致命訊號）", isOn: $settings.enableCrashLogs)
+
+                HStack {
+                    LabeledContent("已儲存的當機報告", value: "\(crashLogCount) 份")
+                    Spacer()
+                    Button("開啟當機日誌") {
+                        LogManager.shared.openCrashLogsFolder()
+                    }
+                    Button("重新整理") {
+                        crashLogCount = LogManager.shared.crashLogCount()
+                    }
+                }
+
+                Text("日誌檔案儲存於 ~/Library/Logs/Downbie，啟動時會自動清理超過 7 天的舊日誌。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("維護") {
+                HStack {
+                    Button("複製今日日誌路徑") {
+                        let path = LogManager.shared.currentLogFileURL().path
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(path, forType: .string)
+                        logNotice = "已複製：\(path)"
+                    }
+
+                    Spacer()
+
+                    Button("清除所有日誌", role: .destructive) {
+                        LogManager.shared.clearAllLogs()
+                        crashLogCount = LogManager.shared.crashLogCount()
+                        logNotice = "已清除所有日誌與當機報告"
+                    }
+                }
+
+                if let logNotice {
+                    Text(logNotice)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .padding()
+        .onAppear {
+            crashLogCount = LogManager.shared.crashLogCount()
+        }
     }
 
     private var mcpTab: some View {
@@ -309,26 +521,6 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .padding()
-    }
-
-    private func toolRow(info: ToolInfo) -> some View {
-        HStack {
-            Image(systemName: info.isAvailable ? "checkmark.circle.fill" : "xmark.circle.fill")
-                .foregroundStyle(info.isAvailable ? .green : .red)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(info.name)
-                    .font(.body.weight(.medium))
-                Text(info.path ?? "未安裝")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            if let version = info.version {
-                Text(version)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-            }
-        }
     }
 
     private func chooseOutputDirectory() {

@@ -33,6 +33,8 @@ enum UGEMediaSnifferScript {
                 if (reported.has(resolved)) return;
 
                 const lower = resolved.toLowerCase();
+                // Skip Meta static resource assets (e.g. Threads/IG/FB UI placeholder videos)
+                if (lower.includes('/rsrc.php/')) return;
                 const lowerMime = (mime || '').toLowerCase();
                 const isDirectMedia =
                     lower.includes('.m3u8') ||
@@ -132,8 +134,18 @@ enum UGEMediaSnifferScript {
             scanMediaElements();
         }, true);
 
+        let scanThrottleMs = 200;
+        let scanTimer = null;
+        function scheduleScanMedia() {
+            if (scanTimer !== null) return;
+            scanTimer = setTimeout(function() {
+                scanTimer = null;
+                scanMediaElements();
+            }, scanThrottleMs);
+        }
+
         const observer = new MutationObserver(function() {
-            scanMediaElements();
+            scheduleScanMedia();
         });
 
         function startObserving() {
@@ -209,9 +221,19 @@ enum UGEMediaSnifferScript {
                 }, true);
             });
 
+            const muteThrottleMs = 200;
+            let muteTimer = null;
+            function scheduleMuteAll() {
+                if (!window.__downbieMuted || muteTimer !== null) return;
+                muteTimer = setTimeout(function() {
+                    muteTimer = null;
+                    if (window.__downbieMuted) applyMuteAll();
+                }, muteThrottleMs);
+            }
+
             const muteObserver = new MutationObserver(function() {
                 if (window.__downbieMuted) {
-                    applyMuteAll();
+                    scheduleMuteAll();
                 }
             });
 

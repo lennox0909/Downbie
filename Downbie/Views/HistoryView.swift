@@ -193,7 +193,7 @@ struct HistoryView: View {
                 NSWorkspace.shared.open(record.effectivePageURL)
             }
             Button("以 UGE 瀏覽器開啟來源網頁") {
-                openWindow(id: "uge-browser", value: UGEWindowRequest(initialURL: record.effectivePageURL.absoluteString))
+                UGEWindowCoordinator.shared.open(url: record.effectivePageURL.absoluteString, using: openWindow)
             }
             Divider()
             Button("複製媒體 URL") {

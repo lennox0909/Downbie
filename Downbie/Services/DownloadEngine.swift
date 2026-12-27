@@ -43,10 +43,18 @@ enum DownloadEngineError: LocalizedError, Sendable {
 actor DownloadEngine {
     private let processRegistry = ProcessRegistry()
     private var cancelledIDs: Set<UUID> = []
+    private var renamedTitles: [UUID: String] = [:]
 
     func cancel(id: UUID) {
         cancelledIDs.insert(id)
+        renamedTitles.removeValue(forKey: id)
         processRegistry.terminate(id: id)
+    }
+
+    func setRenamedTitle(_ title: String, for id: UUID) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        renamedTitles[id] = trimmed
     }
 
     nonisolated func terminateAllSync() {
@@ -76,7 +84,8 @@ actor DownloadEngine {
             metadataTitle: metadata?.title,
             extractor: metadata?.extractor,
             sourceURL: url,
-            suggestedTitle: options.suggestedTitle
+            suggestedTitle: options.suggestedTitle,
+            lockSuggestedTitle: options.customFilenameLocked == true
         )
         if let metadata {
             let effectiveMetadata = VideoMetadata(
@@ -172,6 +181,7 @@ actor DownloadEngine {
             preferredFilenameTitle: resolvedTitle,
             includeSubtitles: true
         )
+        LogManager.shared.verbose("Running yt-dlp: \(args.joined(separator: " "))", category: "Engine")
 
         var result = try await runProcessStreaming(
             id: id,
@@ -189,6 +199,7 @@ actor DownloadEngine {
         if result.exitCode != 0,
            options.subtitleMode != .none,
            Self.isSubtitleDownloadError(result.lastErrorLine) {
+            LogManager.shared.warning("Subtitle download failed (\(result.lastErrorLine)); retrying video without subtitles for \(url.absoluteString)", category: "Engine")
             onEvent(.stageChanged(.downloading))
             onEvent(.detail("字幕下載失敗（可能遭網站限流 429），已改為繼續下載影片…"))
             let fallbackArgs = buildYtDlpArguments(
@@ -211,11 +222,36 @@ actor DownloadEngine {
         }
 
         if result.exitCode != 0 {
+            LogManager.shared.error("yt-dlp failed (exit \(result.exitCode)) for \(url.absoluteString): \(result.lastErrorLine)", category: "Engine")
+            if Self.isUnsupportedURLError(result.lastErrorLine) {
+                if Self.isThreadsURL(url) {
+                    throw DownloadEngineError.processFailed(
+                        result.exitCode,
+                        "yt-dlp 目前不支援直接解析 Threads 網址，請點選「以 UGE 開啟」讓內建瀏覽器嗅探影片串流。"
+                    )
+                }
+                throw DownloadEngineError.processFailed(
+                    result.exitCode,
+                    "yt-dlp 不支援直接解析此網址（Unsupported URL），請點選「以 UGE 開啟」讓內建瀏覽器嗅探影片串流。"
+                )
+            }
             throw DownloadEngineError.processFailed(result.exitCode, result.lastErrorLine)
         }
 
-        // 3. Optional Apple Silicon VideoToolbox H.264 MP4 transcoding
+        // 3. Apply live filename rename if the user edited the title while downloading
         var finalFileURL = capturedFileURL.get()
+        if let customTitle = renamedTitles.removeValue(forKey: id),
+           let currentURL = finalFileURL,
+           FileManager.default.fileExists(atPath: currentURL.path) {
+            let renamedURL = Self.renameFileOnDisk(currentURL, toBaseName: customTitle)
+            if renamedURL != currentURL {
+                finalFileURL = renamedURL
+                onEvent(.outputFile(renamedURL))
+                LogManager.shared.debug("Applied live rename: \(currentURL.lastPathComponent) -> \(renamedURL.lastPathComponent)", category: "Engine")
+            }
+        }
+
+        // 4. Optional Apple Silicon VideoToolbox H.264 MP4 transcoding
         if options.quality != .audioOnly,
            options.postprocess == .videoToolboxMP4,
            let ffmpegPath,
@@ -390,6 +426,18 @@ actor DownloadEngine {
         return lower.contains("unable to download video subtitles")
             || lower.contains("failed to download subtitle")
             || (lower.contains("subtitle") && lower.contains("429"))
+    }
+
+    nonisolated static func isUnsupportedURLError(_ message: String) -> Bool {
+        message.lowercased().contains("unsupported url")
+    }
+
+    nonisolated static func isThreadsURL(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased() else { return false }
+        return host == "threads.com"
+            || host.hasSuffix(".threads.com")
+            || host == "threads.net"
+            || host.hasSuffix(".threads.net")
     }
 
     private func fetchMetadata(
@@ -589,10 +637,14 @@ actor DownloadEngine {
         metadataTitle: String?,
         extractor: String?,
         sourceURL: URL,
-        suggestedTitle: String?
+        suggestedTitle: String?,
+        lockSuggestedTitle: Bool = false
     ) -> String? {
         let cleanedMeta = metadataTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let cleanedSuggested = suggestedTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if lockSuggestedTitle && !cleanedSuggested.isEmpty {
+            return cleanedSuggested
+        }
         let isGenericExtractor = (extractor ?? "").lowercased() == "generic"
         let urlStem = sourceURL.deletingPathExtension().lastPathComponent.lowercased()
         let metaMatchesURLStem = !urlStem.isEmpty && cleanedMeta.lowercased() == urlStem
@@ -627,6 +679,37 @@ actor DownloadEngine {
             return true
         }
         return false
+    }
+
+    nonisolated static func renameFileOnDisk(_ sourceURL: URL, toBaseName rawName: String) -> URL {
+        let sanitized = sanitizeFilename(rawName)
+        guard !sanitized.isEmpty else { return sourceURL }
+
+        let dir = sourceURL.deletingLastPathComponent()
+        let ext = sourceURL.pathExtension
+        let targetName = ext.isEmpty ? sanitized : "\(sanitized).\(ext)"
+        let targetURL = dir.appendingPathComponent(targetName)
+
+        if targetURL.path == sourceURL.path {
+            return sourceURL
+        }
+
+        let fm = FileManager.default
+        var candidateURL = targetURL
+        var suffix = 2
+        while fm.fileExists(atPath: candidateURL.path) {
+            let numbered = ext.isEmpty ? "\(sanitized) (\(suffix))" : "\(sanitized) (\(suffix)).\(ext)"
+            candidateURL = dir.appendingPathComponent(numbered)
+            suffix += 1
+        }
+
+        do {
+            try fm.moveItem(at: sourceURL, to: candidateURL)
+            return candidateURL
+        } catch {
+            LogManager.shared.error("Failed to rename \(sourceURL.lastPathComponent): \(error.localizedDescription)", category: "Engine")
+            return sourceURL
+        }
     }
 
     nonisolated static func sanitizeFilename(_ raw: String, maxUTF8Bytes: Int = 200) -> String {
