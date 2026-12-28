@@ -148,8 +148,16 @@ enum UGEMediaSnifferScript {
             });
             // Detect YouTube manual & auto-generated (ASR) caption tracks before CC is toggled
             try {
-                const playerResp = window.ytInitialPlayerResponse;
-                const tracks = playerResp
+                const moviePlayer = document.getElementById('movie_player');
+                const liveResp = (moviePlayer && typeof moviePlayer.getPlayerResponse === 'function')
+                    ? moviePlayer.getPlayerResponse()
+                    : null;
+                const playerResp = liveResp || window.ytInitialPlayerResponse;
+                const currentVideoId = new URLSearchParams(window.location.search).get('v');
+                const respVideoId = playerResp && playerResp.videoDetails && playerResp.videoDetails.videoId;
+                const videoMatches = !currentVideoId || !respVideoId || currentVideoId === respVideoId;
+                const tracks = videoMatches
+                    && playerResp
                     && playerResp.captions
                     && playerResp.captions.playerCaptionsTracklistRenderer
                     && playerResp.captions.playerCaptionsTracklistRenderer.captionTracks;

@@ -83,6 +83,8 @@ actor DownloadEngine {
                 id: id,
                 url: url,
                 options: options,
+                ytDlpPath: ytDlpPath,
+                ffmpegPath: ffmpegPath,
                 onEvent: onEvent
             )
         }
@@ -306,25 +308,65 @@ actor DownloadEngine {
             && path.contains("/api/timedtext")
     }
 
+    struct YouTubeTimedTextInfo: Sendable {
+        let videoID: String?
+        let lang: String?
+        let tlang: String?
+        let isASR: Bool
+
+        var targetLang: String? {
+            if let tlang, !tlang.isEmpty { return tlang }
+            if let lang, !lang.isEmpty { return lang }
+            return nil
+        }
+    }
+
+    nonisolated static func parseYouTubeTimedTextInfo(_ url: URL) -> YouTubeTimedTextInfo? {
+        guard isYouTubeTimedTextURL(url),
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+        let items = components.queryItems ?? []
+        func value(for name: String) -> String? {
+            items.first(where: { $0.name.lowercased() == name })?.value?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let videoID = value(for: "v")
+        let lang = value(for: "lang")
+        let tlang = value(for: "tlang")
+        let isASR = value(for: "kind")?.lowercased() == "asr"
+        return YouTubeTimedTextInfo(videoID: videoID, lang: lang, tlang: tlang, isASR: isASR)
+    }
+
+    nonisolated static func resolveYouTubeWatchURL(from timedTextURL: URL, refererURL: URL?) -> URL? {
+        if let info = parseYouTubeTimedTextInfo(timedTextURL),
+           let videoID = info.videoID,
+           !videoID.isEmpty,
+           let watchURL = URL(string: "https://www.youtube.com/watch?v=\(videoID)") {
+            return watchURL
+        }
+        if let refererURL,
+           let host = refererURL.host?.lowercased(),
+           host.contains("youtube.com") || host.contains("youtube-nocookie.com") || host == "youtu.be" {
+            return refererURL
+        }
+        return nil
+    }
+
     private func downloadSubtitleAsSRT(
         id: UUID,
         url: URL,
         options: DownloadOptions,
+        ytDlpPath: String,
+        ffmpegPath: String?,
         onEvent: @escaping @Sendable (DownloadEvent) -> Void
     ) async throws -> URL {
         onEvent(.stageChanged(.fetchingMetadata))
 
-        var effectiveURL = url
-        if Self.isYouTubeTimedTextURL(url),
-           var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-            var items = components.queryItems ?? []
-            items.removeAll { $0.name.lowercased() == "fmt" }
-            items.append(URLQueryItem(name: "fmt", value: "srt"))
-            components.queryItems = items
-            if let srtURL = components.url {
-                effectiveURL = srtURL
-            }
-        }
+        let ytInfo = Self.parseYouTubeTimedTextInfo(url)
+        let hasPOToken = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?
+            .contains(where: { $0.name.lowercased() == "pot" && !($0.value ?? "").isEmpty }) ?? false
 
         let baseTitle = options.suggestedTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
         let title = (baseTitle?.isEmpty == false) ? baseTitle! : "subtitle"
@@ -335,7 +377,7 @@ actor DownloadEngine {
             thumbnailURL: nil,
             extractor: "Subtitle",
             webpageURL: options.refererURL ?? url,
-            mediaURL: effectiveURL
+            mediaURL: url
         )))
 
         if cancelledIDs.contains(id) {
@@ -345,7 +387,32 @@ actor DownloadEngine {
         onEvent(.stageChanged(.downloading))
         onEvent(.detail("正在下載字幕並儲存為 .srt…"))
 
-        var request = URLRequest(url: effectiveURL)
+        // 1. For YouTube /api/timedtext without a PO token, fetch directly via Android Innertube first
+        //    (avoids empty 200 OK responses and HTTP 429 rate limits on modified fmt=srt URLs).
+        if let ytInfo,
+           !hasPOToken,
+           let videoID = Self.extractYouTubeVideoID(from: url, refererURL: options.refererURL) {
+            if let rawXML = try await fetchYouTubeSubtitleViaAndroidInnertube(
+                id: id,
+                videoID: videoID,
+                info: ytInfo,
+                onEvent: onEvent
+            ) {
+                let srtContent = Self.convertToSRTIfNeeded(rawXML)
+                if !srtContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return try saveSubtitleSRT(
+                        srtContent,
+                        id: id,
+                        defaultTitle: title,
+                        outputDirectory: options.outputDirectory,
+                        onEvent: onEvent
+                    )
+                }
+            }
+        }
+
+        // 2. Direct HTTP fetch (used for non-YouTube .vtt/.srt URLs, or YouTube URLs that already include pot=)
+        var request = URLRequest(url: url)
         request.timeoutInterval = 30
         if let userAgent = options.userAgent, !userAgent.isEmpty {
             request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
@@ -354,50 +421,510 @@ actor DownloadEngine {
             request.setValue(referer, forHTTPHeaderField: "Referer")
         }
         if let cookiesPath = options.cookiesFilePath,
-           let cookieHeader = Self.buildCookieHeader(fromNetscapeFile: cookiesPath, for: effectiveURL),
+           let cookieHeader = Self.buildCookieHeader(fromNetscapeFile: cookiesPath, for: url),
            !cookieHeader.isEmpty {
             request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
         }
 
-        let (data, response) = try await URLSession.shared.data(for: request)
-        if cancelledIDs.contains(id) {
+        var directRawText: String? = nil
+        var directError: Error? = nil
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if cancelledIDs.contains(id) {
+                throw DownloadEngineError.cancelled
+            }
+
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                directError = DownloadEngineError.processFailed(
+                    Int32(http.statusCode),
+                    "字幕下載失敗（HTTP \(http.statusCode)）"
+                )
+            } else if let text = String(data: data, encoding: .utf8),
+                      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                directRawText = text
+            } else {
+                directError = DownloadEngineError.processFailed(
+                    -1,
+                    "字幕內容為空（可能連結已過期，請重新整理網頁後再試）"
+                )
+            }
+        } catch is CancellationError {
             throw DownloadEngineError.cancelled
+        } catch let error as DownloadEngineError {
+            if case .cancelled = error { throw error }
+            directError = error
+        } catch {
+            directError = error
         }
 
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            throw DownloadEngineError.processFailed(
-                Int32(http.statusCode),
-                "字幕下載失敗（HTTP \(http.statusCode)）"
+        if let rawText = directRawText {
+            let srtContent = Self.convertToSRTIfNeeded(rawText)
+            if !srtContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return try saveSubtitleSRT(
+                    srtContent,
+                    id: id,
+                    defaultTitle: title,
+                    outputDirectory: options.outputDirectory,
+                    onEvent: onEvent
+                )
+            }
+        }
+
+        // 3. If a YouTube URL with pot= failed direct fetch, also try Android Innertube before yt-dlp
+        if let ytInfo,
+           hasPOToken,
+           let videoID = Self.extractYouTubeVideoID(from: url, refererURL: options.refererURL) {
+            if let rawXML = try await fetchYouTubeSubtitleViaAndroidInnertube(
+                id: id,
+                videoID: videoID,
+                info: ytInfo,
+                onEvent: onEvent
+            ) {
+                let srtContent = Self.convertToSRTIfNeeded(rawXML)
+                if !srtContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return try saveSubtitleSRT(
+                        srtContent,
+                        id: id,
+                        defaultTitle: title,
+                        outputDirectory: options.outputDirectory,
+                        onEvent: onEvent
+                    )
+                }
+            }
+        }
+
+        // 4. Final fallback to yt-dlp (e.g. age-restricted or cookie-authenticated YouTube videos)
+        if let ytInfo,
+           let watchURL = Self.resolveYouTubeWatchURL(from: url, refererURL: options.refererURL) {
+            LogManager.shared.debug(
+                "Falling back to yt-dlp for YouTube subtitle \(watchURL.absoluteString) (lang=\(ytInfo.targetLang ?? "auto"), asr=\(ytInfo.isASR))",
+                category: "Engine"
+            )
+            return try await downloadYouTubeSubtitleWithYtDlp(
+                id: id,
+                watchURL: watchURL,
+                info: ytInfo,
+                defaultTitle: title,
+                options: options,
+                ytDlpPath: ytDlpPath,
+                ffmpegPath: ffmpegPath,
+                onEvent: onEvent
             )
         }
 
-        guard let rawText = String(data: data, encoding: .utf8),
-              !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw DownloadEngineError.processFailed(-1, "字幕內容為空（可能連結已過期，請重新整理網頁後再試）")
+        throw directError ?? DownloadEngineError.processFailed(
+            -1,
+            "字幕內容為空（可能連結已過期，請重新整理網頁後再試）"
+        )
+    }
+
+    nonisolated static func extractYouTubeVideoID(from timedTextURL: URL, refererURL: URL?) -> String? {
+        if let info = parseYouTubeTimedTextInfo(timedTextURL),
+           let videoID = info.videoID,
+           !videoID.isEmpty {
+            return videoID
+        }
+        if let refererURL,
+           let components = URLComponents(url: refererURL, resolvingAgainstBaseURL: false) {
+            if let v = components.queryItems?.first(where: { $0.name.lowercased() == "v" })?.value,
+               !v.isEmpty {
+                return v
+            }
+            let host = (refererURL.host ?? "").lowercased()
+            let parts = refererURL.pathComponents.filter { $0 != "/" }
+            if host == "youtu.be", let first = parts.first, !first.isEmpty {
+                return first
+            }
+            if parts.count >= 2 && (parts[0] == "embed" || parts[0] == "shorts" || parts[0] == "live") {
+                return parts[1]
+            }
+        }
+        return nil
+    }
+
+    private func fetchYouTubeSubtitleViaAndroidInnertube(
+        id: UUID,
+        videoID: String,
+        info: YouTubeTimedTextInfo,
+        onEvent: @escaping @Sendable (DownloadEvent) -> Void
+    ) async throws -> String? {
+        onEvent(.detail("正在透過 YouTube API 擷取字幕軌道…"))
+
+        let androidUA = "com.google.android.youtube/20.10.38 (Linux; U; Android 14)"
+        guard let watchURL = URL(string: "https://www.youtube.com/watch?v=\(videoID)") else {
+            return nil
         }
 
-        let srtContent = Self.convertToSRTIfNeeded(rawText)
+        // Step 1: Fetch watch page to extract INNERTUBE_API_KEY
+        var watchReq = URLRequest(url: watchURL)
+        watchReq.timeoutInterval = 20
+        watchReq.setValue(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+            forHTTPHeaderField: "User-Agent"
+        )
+
+        let htmlData: Data
+        do {
+            let (data, response) = try await URLSession.shared.data(for: watchReq)
+            if cancelledIDs.contains(id) { throw DownloadEngineError.cancelled }
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                return nil
+            }
+            htmlData = data
+        } catch is CancellationError {
+            throw DownloadEngineError.cancelled
+        } catch let error as DownloadEngineError {
+            throw error
+        } catch {
+            LogManager.shared.debug("Innertube watch page fetch failed: \(error.localizedDescription)", category: "Engine")
+            return nil
+        }
+
+        guard let html = String(data: htmlData, encoding: .utf8),
+              let apiKeyRange = html.range(of: #""INNERTUBE_API_KEY":"([^"]+)""#, options: .regularExpression) else {
+            LogManager.shared.debug("INNERTUBE_API_KEY not found in YouTube watch page", category: "Engine")
+            return nil
+        }
+        let matched = String(html[apiKeyRange])
+        let apiKey = matched
+            .replacingOccurrences(of: "\"INNERTUBE_API_KEY\":\"", with: "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+        guard !apiKey.isEmpty,
+              let playerURL = URL(string: "https://www.youtube.com/youtubei/v1/player?key=\(apiKey)") else {
+            return nil
+        }
+
+        // Step 2: Query Android Innertube /player endpoint for fresh captionTracks
+        var playerReq = URLRequest(url: playerURL)
+        playerReq.httpMethod = "POST"
+        playerReq.timeoutInterval = 20
+        playerReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        playerReq.setValue(androidUA, forHTTPHeaderField: "User-Agent")
+
+        let payload: [String: Any] = [
+            "context": [
+                "client": [
+                    "clientName": "ANDROID",
+                    "clientVersion": "20.10.38"
+                ]
+            ],
+            "videoId": videoID
+        ]
+        playerReq.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+
+        let playerData: Data
+        do {
+            let (data, response) = try await URLSession.shared.data(for: playerReq)
+            if cancelledIDs.contains(id) { throw DownloadEngineError.cancelled }
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                return nil
+            }
+            playerData = data
+        } catch is CancellationError {
+            throw DownloadEngineError.cancelled
+        } catch let error as DownloadEngineError {
+            throw error
+        } catch {
+            LogManager.shared.debug("Innertube player request failed: \(error.localizedDescription)", category: "Engine")
+            return nil
+        }
+
+        guard let json = try? JSONSerialization.jsonObject(with: playerData) as? [String: Any],
+              let captions = json["captions"] as? [String: Any],
+              let tracklist = captions["playerCaptionsTracklistRenderer"] as? [String: Any],
+              let tracks = tracklist["captionTracks"] as? [[String: Any]],
+              !tracks.isEmpty else {
+            LogManager.shared.debug("Innertube player response contained no captionTracks for \(videoID)", category: "Engine")
+            return nil
+        }
+
+        // Step 3: Select the best matching caption track
+        let desiredLang = info.targetLang?.lowercased()
+        let desiredBaseLang = desiredLang?.split(separator: "-").first.map(String.init)
+
+        func trackLang(_ t: [String: Any]) -> String {
+            (t["languageCode"] as? String ?? "").lowercased()
+        }
+        func trackIsASR(_ t: [String: Any]) -> Bool {
+            (t["kind"] as? String ?? "").lowercased() == "asr"
+        }
+
+        let selectedTrack: [String: Any]? = {
+            if let desiredLang, !desiredLang.isEmpty {
+                if let exactKind = tracks.first(where: { trackLang($0) == desiredLang && trackIsASR($0) == info.isASR }) {
+                    return exactKind
+                }
+                if let exactLang = tracks.first(where: { trackLang($0) == desiredLang }) {
+                    return exactLang
+                }
+                if let desiredBaseLang, !desiredBaseLang.isEmpty {
+                    if let prefixKind = tracks.first(where: {
+                        trackLang($0).split(separator: "-").first.map(String.init) == desiredBaseLang && trackIsASR($0) == info.isASR
+                    }) {
+                        return prefixKind
+                    }
+                    if let prefixLang = tracks.first(where: {
+                        trackLang($0).split(separator: "-").first.map(String.init) == desiredBaseLang
+                    }) {
+                        return prefixLang
+                    }
+                }
+            }
+            // If tlang wasn't found directly in captionTracks, fall back to the original source lang track
+            if let origLang = info.lang?.lowercased(), !origLang.isEmpty {
+                if let origMatch = tracks.first(where: { trackLang($0) == origLang }) {
+                    return origMatch
+                }
+            }
+            return tracks.first
+        }()
+
+        guard let track = selectedTrack,
+              let baseUrlString = track["baseUrl"] as? String,
+              let baseURL = URL(string: baseUrlString) else {
+            return nil
+        }
+
+        // Step 4: Fetch baseUrl AS-IS (do NOT alter fmt= parameter, which triggers HTTP 429)
+        var candidateURLs: [URL] = []
+        if let tlang = info.tlang, !tlang.isEmpty,
+           trackLang(track) != tlang.lowercased(),
+           var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) {
+            var q = comps.queryItems ?? []
+            q.removeAll { $0.name.lowercased() == "tlang" }
+            q.append(URLQueryItem(name: "tlang", value: tlang))
+            comps.queryItems = q
+            if let translatedURL = comps.url {
+                candidateURLs.append(translatedURL)
+            }
+        }
+        candidateURLs.append(baseURL)
+
+        for candidate in candidateURLs {
+            var subReq = URLRequest(url: candidate)
+            subReq.timeoutInterval = 20
+            subReq.setValue(androidUA, forHTTPHeaderField: "User-Agent")
+
+            do {
+                let (data, response) = try await URLSession.shared.data(for: subReq)
+                if cancelledIDs.contains(id) { throw DownloadEngineError.cancelled }
+                if let http = response as? HTTPURLResponse,
+                   (200...299).contains(http.statusCode),
+                   let body = String(data: data, encoding: .utf8),
+                   !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    LogManager.shared.debug("Fetched YouTube subtitle via Android Innertube (\(data.count) bytes)", category: "Engine")
+                    return body
+                }
+            } catch is CancellationError {
+                throw DownloadEngineError.cancelled
+            } catch let error as DownloadEngineError {
+                throw error
+            } catch {
+                LogManager.shared.debug("Innertube track fetch failed: \(error.localizedDescription)", category: "Engine")
+            }
+        }
+
+        return nil
+    }
+
+    private func saveSubtitleSRT(
+        _ srtContent: String,
+        id: UUID,
+        defaultTitle: String,
+        outputDirectory: URL,
+        onEvent: @escaping @Sendable (DownloadEvent) -> Void
+    ) throws -> URL {
         let renamedTitle = renamedTitles.removeValue(forKey: id)
-        let finalBaseName = Self.sanitizeFilename(renamedTitle ?? title)
+        let finalBaseName = Self.sanitizeFilename(renamedTitle ?? defaultTitle)
         let safeBase = finalBaseName.isEmpty ? "subtitle" : finalBaseName
 
         let fm = FileManager.default
-        var destination = options.outputDirectory.appendingPathComponent("\(safeBase).srt")
+        var destination = outputDirectory.appendingPathComponent("\(safeBase).srt")
         var suffix = 2
         while fm.fileExists(atPath: destination.path) {
-            destination = options.outputDirectory.appendingPathComponent("\(safeBase) (\(suffix)).srt")
+            destination = outputDirectory.appendingPathComponent("\(safeBase) (\(suffix)).srt")
             suffix += 1
         }
 
         try srtContent.write(to: destination, atomically: true, encoding: .utf8)
         onEvent(.progress(fraction: 1.0, speed: "", eta: ""))
         onEvent(.outputFile(destination))
-        LogManager.shared.debug("Saved subtitle SRT directly: \(destination.path)", category: "Engine")
+        LogManager.shared.debug("Saved subtitle SRT: \(destination.path)", category: "Engine")
         return destination
+    }
+
+    private func downloadYouTubeSubtitleWithYtDlp(
+        id: UUID,
+        watchURL: URL,
+        info: YouTubeTimedTextInfo,
+        defaultTitle: String,
+        options: DownloadOptions,
+        ytDlpPath: String,
+        ffmpegPath: String?,
+        onEvent: @escaping @Sendable (DownloadEvent) -> Void
+    ) async throws -> URL {
+        onEvent(.stageChanged(.downloading))
+        onEvent(.detail("直接下載字幕無內容，改用 yt-dlp 擷取 YouTube 字幕…"))
+
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("downbie-sub-\(id.uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let targetLang = info.targetLang ?? options.subtitleLanguages
+        let hasCookies = {
+            if let cookiesPath = options.cookiesFilePath,
+               !cookiesPath.isEmpty,
+               fm.fileExists(atPath: cookiesPath) {
+                return true
+            }
+            return false
+        }()
+
+        func buildArgs(useCookies: Bool) -> [String] {
+            var args: [String] = [
+                "--skip-download",
+                "--no-playlist",
+                "--no-colors",
+                "--newline",
+                "--sub-format", "srt/vtt/best",
+                "--convert-subs", "srt",
+                "-P", tempDir.path,
+                "-o", "subtitle.%(ext)s"
+            ]
+
+            if info.isASR || (info.tlang?.isEmpty == false) {
+                args.append("--write-auto-subs")
+            } else {
+                args.append(contentsOf: ["--write-subs", "--write-auto-subs"])
+            }
+
+            if !targetLang.isEmpty {
+                args.append(contentsOf: ["--sub-langs", targetLang])
+            }
+
+            if let ffmpegPath {
+                let ffmpegDir = (ffmpegPath as NSString).deletingLastPathComponent
+                args.append(contentsOf: ["--ffmpeg-location", ffmpegDir])
+            }
+
+            if useCookies, let cookiesPath = options.cookiesFilePath {
+                args.append(contentsOf: ["--cookies", cookiesPath])
+            }
+
+            args.append(watchURL.absoluteString)
+            return args
+        }
+
+        func findDownloadedSubtitle(in directory: URL) -> URL? {
+            guard let files = try? fm.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: [.fileSizeKey],
+                options: [.skipsHiddenFiles]
+            ) else {
+                return nil
+            }
+            let nonEmpty = files.filter { file in
+                let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                return size > 0
+            }
+            if let srt = nonEmpty.first(where: { $0.pathExtension.lowercased() == "srt" }) {
+                return srt
+            }
+            if let vtt = nonEmpty.first(where: { $0.pathExtension.lowercased() == "vtt" }) {
+                return vtt
+            }
+            return nil
+        }
+
+        func clearTempDir() {
+            if let files = try? fm.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil) {
+                for file in files {
+                    try? fm.removeItem(at: file)
+                }
+            }
+        }
+
+        let firstArgs = buildArgs(useCookies: hasCookies)
+        LogManager.shared.verbose("Running yt-dlp subtitle fallback: \(firstArgs.joined(separator: " "))", category: "Engine")
+        var result = try await runProcessStreaming(
+            id: id,
+            executable: ytDlpPath,
+            arguments: firstArgs,
+            onLine: { _ in }
+        )
+
+        if cancelledIDs.contains(id) {
+            throw DownloadEngineError.cancelled
+        }
+
+        var downloadedFile = findDownloadedSubtitle(in: tempDir)
+
+        // Retry once without cookies if cookies caused a PO token / client restriction failure
+        if downloadedFile == nil && hasCookies {
+            LogManager.shared.warning(
+                "yt-dlp subtitle fallback with cookies produced no subtitle (exit \(result.exitCode)); retrying without cookies",
+                category: "Engine"
+            )
+            onEvent(.detail("重試以無 Cookie 模式擷取 YouTube 字幕…"))
+            clearTempDir()
+            let retryArgs = buildArgs(useCookies: false)
+            result = try await runProcessStreaming(
+                id: id,
+                executable: ytDlpPath,
+                arguments: retryArgs,
+                onLine: { _ in }
+            )
+            if cancelledIDs.contains(id) {
+                throw DownloadEngineError.cancelled
+            }
+            downloadedFile = findDownloadedSubtitle(in: tempDir)
+        }
+
+        guard let subtitleFile = downloadedFile,
+              let rawText = try? String(contentsOf: subtitleFile, encoding: .utf8),
+              !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            if result.exitCode != 0, !result.lastErrorLine.isEmpty {
+                throw DownloadEngineError.processFailed(
+                    result.exitCode,
+                    "YouTube 字幕下載失敗：\(result.lastErrorLine)"
+                )
+            }
+            throw DownloadEngineError.processFailed(
+                -1,
+                "找不到可下載的 YouTube 字幕（語言：\(targetLang.isEmpty ? "自動" : targetLang)）"
+            )
+        }
+
+        let srtContent = Self.convertToSRTIfNeeded(rawText)
+        return try saveSubtitleSRT(
+            srtContent,
+            id: id,
+            defaultTitle: defaultTitle,
+            outputDirectory: options.outputDirectory,
+            onEvent: onEvent
+        )
     }
 
     nonisolated static func convertToSRTIfNeeded(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // 1. YouTube timedtext XML (srv3 <timedtext format="3"> or legacy <transcript>)
+        if trimmed.hasPrefix("<?xml") || trimmed.hasPrefix("<timedtext") || trimmed.hasPrefix("<transcript") {
+            if let converted = convertYouTubeXMLToSRT(trimmed), !converted.isEmpty {
+                return converted
+            }
+        }
+
+        // 2. YouTube json3 format ({"events": [...]})
+        if trimmed.hasPrefix("{"),
+           let converted = convertYouTubeJSON3ToSRT(trimmed),
+           !converted.isEmpty {
+            return converted
+        }
+
+        // 3. WEBVTT format
         if trimmed.hasPrefix("WEBVTT") {
             let lines = trimmed.components(separatedBy: .newlines)
             var out: [String] = []
@@ -435,6 +962,146 @@ actor DownloadEngine {
             return out.isEmpty ? trimmed : out.joined(separator: "\n")
         }
         return raw
+    }
+
+    private struct SubtitleCue {
+        let startMs: Int
+        let endMs: Int
+        let text: String
+    }
+
+    nonisolated private static func formatSRTTimestamp(ms: Int) -> String {
+        let clamped = max(0, ms)
+        let hours = clamped / 3_600_000
+        let minutes = (clamped % 3_600_000) / 60_000
+        let seconds = (clamped % 60_000) / 1_000
+        let millis = clamped % 1_000
+        return String(format: "%02d:%02d:%02d,%03d", hours, minutes, seconds, millis)
+    }
+
+    nonisolated private static func renderCuesToSRT(_ cues: [SubtitleCue]) -> String? {
+        guard !cues.isEmpty else { return nil }
+        var lines: [String] = []
+        lines.reserveCapacity(cues.count * 4)
+
+        for i in cues.indices {
+            let cue = cues[i]
+            var endMs = max(cue.endMs, cue.startMs + 500)
+            // Clamp overlapping rolling ASR caption end times to the next cue's start time
+            if i + 1 < cues.count {
+                let nextStart = cues[i + 1].startMs
+                if nextStart > cue.startMs && endMs > nextStart {
+                    endMs = nextStart
+                }
+            }
+            lines.append("\(i + 1)")
+            lines.append("\(formatSRTTimestamp(ms: cue.startMs)) --> \(formatSRTTimestamp(ms: endMs))")
+            lines.append(cue.text)
+            lines.append("")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    nonisolated private static func convertYouTubeXMLToSRT(_ xmlString: String) -> String? {
+        guard let data = xmlString.data(using: .utf8) else { return nil }
+        let delegate = YouTubeSubtitleXMLParserDelegate()
+        let parser = XMLParser(data: data)
+        parser.delegate = delegate
+        guard parser.parse() else { return nil }
+        return renderCuesToSRT(delegate.cues)
+    }
+
+    nonisolated private static func convertYouTubeJSON3ToSRT(_ jsonString: String) -> String? {
+        guard let data = jsonString.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let events = obj["events"] as? [[String: Any]] else {
+            return nil
+        }
+
+        var cues: [SubtitleCue] = []
+        for event in events {
+            guard let tStartMs = event["tStartMs"] as? Int,
+                  let segs = event["segs"] as? [[String: Any]] else {
+                continue
+            }
+            let rawText = segs.compactMap { $0["utf8"] as? String }.joined()
+            let cleaned = rawText
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty else { continue }
+            let dDurationMs = (event["dDurationMs"] as? Int) ?? 2000
+            cues.append(SubtitleCue(startMs: tStartMs, endMs: tStartMs + dDurationMs, text: cleaned))
+        }
+        return renderCuesToSRT(cues)
+    }
+
+    private final class YouTubeSubtitleXMLParserDelegate: NSObject, XMLParserDelegate {
+        var cues: [SubtitleCue] = []
+        private var inCue = false
+        private var currentStartMs = 0
+        private var currentDurationMs = 2000
+        private var currentText = ""
+
+        func parser(
+            _ parser: XMLParser,
+            didStartElement elementName: String,
+            namespaceURI: String?,
+            qualifiedName qName: String?,
+            attributes attributeDict: [String: String] = [:]
+        ) {
+            if elementName == "p" {
+                if let tStr = attributeDict["t"], let tMs = Int(tStr) {
+                    inCue = true
+                    currentStartMs = tMs
+                    currentDurationMs = attributeDict["d"].flatMap(Int.init) ?? 2000
+                    currentText = ""
+                }
+            } else if elementName == "text" {
+                if let startStr = attributeDict["start"], let startSec = Double(startStr) {
+                    inCue = true
+                    currentStartMs = Int((startSec * 1000.0).rounded())
+                    if let durStr = attributeDict["dur"], let durSec = Double(durStr) {
+                        currentDurationMs = Int((durSec * 1000.0).rounded())
+                    } else {
+                        currentDurationMs = 2000
+                    }
+                    currentText = ""
+                }
+            }
+        }
+
+        func parser(_ parser: XMLParser, foundCharacters string: String) {
+            if inCue {
+                currentText.append(string)
+            }
+        }
+
+        func parser(
+            _ parser: XMLParser,
+            didEndElement elementName: String,
+            namespaceURI: String?,
+            qualifiedName qName: String?
+        ) {
+            if (elementName == "p" || elementName == "text") && inCue {
+                inCue = false
+                let cleaned = currentText
+                    .replacingOccurrences(of: "\r\n", with: "\n")
+                    .replacingOccurrences(of: "\r", with: "\n")
+                    .components(separatedBy: .newlines)
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: "\n")
+                if !cleaned.isEmpty {
+                    cues.append(SubtitleCue(
+                        startMs: currentStartMs,
+                        endMs: currentStartMs + currentDurationMs,
+                        text: cleaned
+                    ))
+                }
+                currentText = ""
+            }
+        }
     }
 
     nonisolated static func buildCookieHeader(fromNetscapeFile path: String, for url: URL) -> String? {
