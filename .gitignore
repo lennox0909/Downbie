@@ -50,3 +50,6 @@ Carthage/Build/
 windows/node_modules/
 windows/dist-electron/
 windows/release/
+
+# Rust / WinUI
+rust/target/

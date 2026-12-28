@@ -126,6 +126,15 @@ windows/release/Downbie-1.1.0-win-x64.exe
 | 後製腳本 | .bat / .cmd / .ps1 | .sh / .zsh |
 | 安裝檔格式 | .exe (NSIS) | .dmg |
 
+## Rust / WinUI 3 原型
+
+`feature/rust-core` 分支在獨立 `rust/` 目錄建立原生 Windows 原型，現有 Electron 版本仍保留。目前範圍、未移植功能與建置需求請見：
+
+- `rust/README.md`
+- `rust/PORTING.md`
+
+該原型尚需在具備 MSVC 與 Windows SDK 的環境中完成編譯及實機驗證，不等於功能完整的正式版本。
+
 ## 授權
 
 MIT License

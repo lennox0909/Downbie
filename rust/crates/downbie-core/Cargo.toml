@@ -1,0 +1,18 @@
+[package]
+name = "downbie-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Platform-independent download core for Downbie"
+
+[dependencies]
+chrono.workspace = true
+fs2 = "0.4"
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tempfile = "3"
+url.workspace = true
+uuid.workspace = true

@@ -1,0 +1,25 @@
+[package]
+name = "downbie-winui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Downbie native Windows UI prototype"
+build = "build.rs"
+
+[[bin]]
+name = "Downbie"
+path = "src/main.rs"
+
+[features]
+default = ["self-contained"]
+self-contained = ["dep:windows-reactor-setup"]
+
+[dependencies]
+downbie-core = { path = "../../crates/downbie-core" }
+
+[target.'cfg(windows)'.dependencies]
+windows-reactor = "0.101"
+
+[build-dependencies]
+windows-reactor-setup = { version = "0.101", optional = true }
