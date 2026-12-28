@@ -125,11 +125,14 @@ export class DownloadEngine {
           }
 
           if (fraction !== undefined) {
-            const cleanSpeed = speed === 'Unknown B/s' || speed === 'NA' || speed === 'N/A' ? '' : speed;
-            const cleanEta = eta === 'Unknown' || eta === 'NA' || eta === 'N/A' ? '' : eta;
+            const cleanSpeed = (speed === 'Unknown B/s' || speed === 'NA' || speed === 'N/A' || !speed) ? '' : speed;
+            const cleanEta = (eta === 'Unknown' || eta === 'NA' || eta === 'N/A' || !eta) ? '' : eta;
             onEvent({ type: 'progress', fraction, speed: cleanSpeed, eta: cleanEta });
           }
         }
+      } else if (line.includes('[Merger]') || line.includes('[VideoRemuxer]') || line.includes('[ExtractAudio]') || line.includes('[EmbedSubtitle]')) {
+        onEvent({ type: 'stageChanged', status: { kind: 'postprocessing' } });
+        onEvent({ type: 'detail', message: line });
       } else {
         const ariaProgress = parseAria2Progress(line);
         if (ariaProgress) {
@@ -146,14 +149,6 @@ export class DownloadEngine {
             capturedFilePath = filePath;
             onEvent({ type: 'outputFile', filePath });
           }
-        } else if (
-          line.includes('[Merger]') ||
-          line.includes('[VideoRemuxer]') ||
-          line.includes('[ExtractAudio]') ||
-          line.includes('[EmbedSubtitle]')
-        ) {
-          onEvent({ type: 'stageChanged', status: { kind: 'postprocessing' } });
-          onEvent({ type: 'detail', message: line });
         }
       }
     });

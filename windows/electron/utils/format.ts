@@ -27,14 +27,51 @@ export function getPostprocessShortLabel(mode: DownloadOptions['postprocess']): 
 }
 
 export function sanitizeFilename(raw: string): string {
-  // Replace Windows & POSIX illegal filename characters
-  const cleaned = raw
-    .replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  // Trim trailing dots/spaces (disallowed on Windows)
-  const noTrailing = cleaned.replace(/[. ]+$/, '');
-  return noTrailing.slice(0, 160);
+  // Full-width mapping for illegal characters
+  const fullWidthMap: Record<string, string> = {
+    '/': '／',
+    ':': '：',
+    '\\': '＼',
+    '*': '＊',
+    '?': '？',
+    '"': '＂',
+    '<': '＜',
+    '>': '＞',
+    '|': '｜',
+  };
+
+  let mapped = '';
+  for (const ch of raw) {
+    if (fullWidthMap[ch]) {
+      mapped += fullWidthMap[ch];
+    } else if (ch.charCodeAt(0) < 32) {
+      mapped += ' ';
+    } else {
+      mapped += ch;
+    }
+  }
+
+  // Collapse multiple spaces and trim
+  let collapsed = mapped.replace(/\s+/g, ' ').trim();
+  if (collapsed.startsWith('.') || collapsed.startsWith(' ')) {
+    collapsed = collapsed.replace(/^[. ]+/, '');
+  }
+  if (collapsed.endsWith('.') || collapsed.endsWith(' ')) {
+    collapsed = collapsed.replace(/[. ]+$/, '');
+  }
+
+  // Enforce UTF-8 byte limit (approx 200 bytes) to prevent filesystem errors
+  const MAX_BYTES = 200;
+  let byteCount = 0;
+  let truncated = '';
+  for (const ch of collapsed) {
+    const charBytes = new TextEncoder().encode(ch).length;
+    if (byteCount + charBytes > MAX_BYTES) break;
+    truncated += ch;
+    byteCount += charBytes;
+  }
+
+  return truncated.trim();
 }
 
 export function extractURLs(text: string): string[] {
