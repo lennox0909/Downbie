@@ -125,7 +125,7 @@ Downbie/
 
 ## 更新紀錄
 
-### 修復 YouTube 自動產生字幕下載失敗
+### v1.16 — 修復 YouTube 自動產生字幕下載失敗
 - **Android Innertube 字幕擷取**：修正 YouTube `/api/timedtext` 因缺少 PO Token 回傳空內容，以及附加 `&fmt=srt` 觸發 HTTP 429 限流的問題；改為優先透過 YouTube Android Innertube `/youtubei/v1/player` 取得最新字幕軌道並以原始 `baseUrl` 下載，失敗時自動備援至 `yt-dlp`（並支援無 Cookie 重試）。
 - **原生字幕格式轉換**：在 `DownloadEngine` 新增 YouTube SRV3 XML（`<timedtext format="3">`）、舊版 `<transcript>` XML 與 `json3` 轉標準 `.srt` 轉換器，自動處理 HTML/XML 實體解碼與自動字幕重疊時間軸修剪。
 - **UGE SPA 字幕嗅探修正**：`UGEMediaSnifferScript` 改為優先讀取 `#movie_player.getPlayerResponse()` 並核對目前網址的影片 ID，避免 YouTube 切換影片時抓到上一支影片的過期字幕軌道。
